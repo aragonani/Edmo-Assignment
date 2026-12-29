@@ -1,0 +1,169 @@
+a { color: var(--action); text-underline-offset: 3px }
+.workspace { padding: 48px 0 80px }
+.workspace h1 { font-size: 2rem; overflow-wrap: anywhere }
+.wrap { width: min(92%, 1112px) }
+.workspace svg { flex-shrink: 0 }
+.page-heading, .list-heading, .submit-row, .options-title, .forecast-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px
+}
+.page-heading p { margin-top: 7px }
+.page-heading button, .page-heading a { flex-shrink: 0 }
+.primary-link, .open-plan, .back, .metadata span, .brief-form h2, .save-status, .metric div, .totals-warning {
+  display: inline-flex; align-items: center; gap: 8px
+}
+.primary-link {
+  font-size: .95rem; font-weight: 640; border-radius: 9px; background: var(--action); color: white;
+  text-decoration: none; padding: 14px 20px
+}
+.primary-link:hover { background: #00534e }
+.list-heading { margin-top: 46px; padding-bottom: 10px }
+.list-heading h2, .options-title h2 { font-size: 1.28rem }
+.quiet { background: transparent; border: none; color: var(--action); padding: 0 10px }
+.success { color: var(--action); font-size: .9rem }
+.success:not(:empty) { display: block; margin-bottom: 12px }
+.composer { margin: 0 0 20px }
+.drafts { margin: 0 }
+.drafts:not(:empty) { border: 1px solid #d6e1df; background: white; border-radius: 14px }
+.drafts li { gap: 14px; padding: 20px 22px }
+.drafts li:first-child { border-top: none }
+.drafts li>svg { padding: 10px; height: 44px; width: 44px; border-radius: 10px; background: #e6f4f0 }
+.drafts a, .back { font-weight: 650; text-decoration: none }
+.drafts div a { color: var(--ink) }
+.drafts a:hover, .back:hover { text-decoration: underline }
+.open-plan { font-size: .88rem; flex: none; padding: 12px 4px }
+.campaign { padding-top: 28px }
+.back { font-size: .875rem; margin: 0 0 22px; min-height: 24px }
+.brief-page { max-width: 900px; margin: 0 auto }
+.campaign:has(.brief-page) { max-width: 900px }
+.sample { color: var(--action) }
+.brief-form {
+  margin-top: 26px; background: white; border: 1px solid #d6e1df;
+  border-radius: 16px; --gutter: 30px
+}
+.brief-form section { padding: 27px var(--gutter) }
+.brief-form section+section, .submit-row { border-top: 1px solid #dce5e5 }
+.brief-form h2 { font-size: 1.16rem; letter-spacing: -.022em; gap: 10px }
+.brief-form h2 svg { color: var(--action); width: 21px }
+.fields { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 19px 20px; margin-top: 20px }
+.field { grid-column: span 3; min-width: 0 }
+.field.title, .field.audience { grid-column: 1/-1 }
+.field.date, .field.time, .field.timeZone { grid-column: span 2 }
+.field select {
+  background: white; width: 100%; padding: 0 11px; border: 1px solid var(--edge);
+  border-radius: 9px; font: inherit; color: inherit
+}
+.fields .field input, .field select { height: 45px; min-height: 45px; font-size: .96rem }
+.field label, .allocation label { margin-bottom: 7px }
+.workspace [aria-invalid=true] { border-color: #b13e31 }
+.invalid { color: #a12b31; font-size: .84rem; line-height: 1.45 }
+.hint { font-size: .875rem; margin-top: 16px }
+.submit-row { justify-content: flex-end; padding: 20px var(--gutter) }
+.submit-row button { flex-shrink: 0 }
+.submit-row [role=alert] { margin-right: auto }
+.metadata { display: flex; gap: 10px 20px; color: var(--muted); margin-top: 12px; flex-wrap: wrap; font-size: .91rem }
+.metadata span { overflow-wrap: anywhere }
+.plan-layout { margin-top: 32px; display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 28px; align-items: start }
+.plan-layout aside { grid-area: 1/2; position: sticky; top: 20px; z-index: 1 }
+.options { grid-area: 1/1; min-width: 0 }
+.options>p { font-size: .925rem; margin: 7px 0 18px }
+.save-status { font-size: .84rem; font-weight: 560; color: var(--action) }
+.save-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .875rem }
+.channel, .forecast { padding: 21px 24px; border: 1px solid #d4dfdf; border-radius: 14px; background: white }
+.channel+.channel { margin-top: 14px }
+.channel.chosen { border-color: #369886; box-shadow: inset 0 0 0 .5px #369886 }
+.channel-pick { display: flex; align-items: center; gap: 12px; cursor: pointer; font: 760 1.12rem Manrope,sans-serif; letter-spacing: -.02em }
+.channel-pick input { margin: 0; width: 21px; height: 21px; flex: none; accent-color: var(--action); cursor: pointer; order: 1; margin-left: auto }
+.channel-icon { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 10px; background: #e7f3ed; color: #00694e }
+.channel-icon.meta { background: #ecf0fe; color: #2754bd }
+.channel-icon.linkedin { background: #e7f4fb; color: #006c9a }
+.channel-icon.retargeting { background: #f7ebdc; color: #954d18 }
+.channel-copy { margin: 13px 0 16px; overflow-wrap: anywhere }
+.channel-copy p { font-size: .895rem; line-height: 1.43; margin: 5px 0 0; display: grid; grid-template-columns: 80px minmax(0,1fr) }
+.channel-copy strong { color: var(--ink); font-weight: 600 }
+.allocation {
+  display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr);
+  gap: 22px; border-top: 1px solid #e2e9e8; padding-top: 14px; font-variant-numeric: tabular-nums
+}
+.allocation span, .allocation label { font-size: .81rem; color: var(--muted); font-weight: 570 }
+.allocation strong { font-size: 1.08rem; display: block; margin-top: 13px; overflow-wrap: anywhere }
+.allocation>div:last-child { text-align: right }
+.allocation>div:last-child strong { color: var(--action); font-size: 1.4rem; margin-top: 9px }
+.dollars { position: relative }
+.dollars span { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); font-size: 1rem; pointer-events: none }
+.dollars input[inputmode] { padding: 0 8px 0 27px; min-height: 40px; height: 40px; font-weight: 600 }
+.forecast { padding: 24px; font-variant-numeric: tabular-nums }
+.forecast-heading h2 { font-size: 1.18rem }
+.forecast-heading span { color: var(--action); font-size: .83rem; font-weight: 600 }
+.metric { margin-top: 22px; padding-top: 20px; border-top: 1px solid #dce5e5; overflow-wrap: anywhere }
+.metric span { font-size: .865rem; font-weight: 580 }
+.metric p { font-size: .915rem; line-height: 1.3; margin-top: 6px }
+.metric p strong { color: var(--ink); font: 800 1.85rem Manrope,sans-serif; letter-spacing: -.035em }
+.metric div { color: var(--muted); font-size: .84rem; font-weight: 540; gap: 4px }
+.metric .met { color: var(--action) }
+.metric .caution, .totals-warning { color: #904919 }
+.metric progress { appearance: none; border: 0; background: #e4eceb; border-radius: 5px; width: 100%; height: 8px; display: block; margin: 12px 0 8px; --fill: #078575 }
+.metric.over progress { --fill: #b8671b }
+.metric progress::-webkit-progress-bar { background: transparent }
+.metric progress::-webkit-progress-value { background: var(--fill); border-radius: 5px }
+.metric progress::-moz-progress-bar { background: var(--fill); border-radius: 5px }
+.explanation { font-size: .8125rem; border-top: 1px solid #dce5e5; margin-top: 22px; padding-top: 17px }
+@media(max-width:1020px){
+  .plan-layout { gap: 18px; grid-template-columns: minmax(0,1fr) 272px }
+  .forecast { padding: 18px }
+  .allocation { gap: 12px }
+}
+@media(max-width:860px){
+  .plan-layout { display: flex; flex-direction: column; margin-top: 24px }
+  .plan-layout aside, .options { width: 100% }
+  .plan-layout aside { top: 0; padding: 8px 0; background: #f6f9f8 }
+  .forecast { padding: 14px 18px }
+  .forecast-heading h2 { font-size: 1rem }
+  .measures { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px }
+  .metric { border: 0; padding: 0; margin-top: 12px }
+  .metric p strong { font-size: 1.32rem }
+  .metric div, .metric p, .metric span { font-size: .81rem }
+  .metric progress { margin: 6px 0 3px; height: 6px }
+  .explanation { display: none }
+  .options input { scroll-margin-top: 190px }
+}
+@media(max-width:680px){
+  .wrap { width: 90% }
+  .workspace { padding: 34px 0 60px }
+  .campaign { padding-top: 18px }
+  .page-heading { flex-direction: column; gap: 16px; align-items: start }
+  .list-heading { margin-top: 30px }
+  .drafts li { flex-wrap: wrap; gap: 6px; padding: 16px }
+  .drafts li>div { width: 100% }
+  .drafts button { margin-left: -8px }
+  .open-plan { margin-left: auto }
+  .brief-form { margin-top: 18px; --gutter: 18px }
+  .brief-form section { padding-block: 21px }
+  .fields { gap: 16px 12px; grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .field { grid-column: 1/-1 }
+  .field.date, .field.time { grid-column: span 1 }
+  .fields .field input, .field select { font-size: 1rem; padding-inline: 8px }
+  .submit-row { flex-wrap: wrap; gap: 10px }
+  .submit-row .primary { flex: 1; padding: 0 12px }
+  .campaign-heading { gap: 10px }
+  .campaign-heading h1 { font-size: 1.6rem }
+  .metadata { font-size: .84rem }
+  .options-title { flex-wrap: wrap; gap: 6px }
+  .options-title h2 { font-size: 1.15rem }
+  .channel { padding: 16px }
+  .channel-copy p { display: block }
+  .channel-copy strong { margin-right: 4px }
+  .allocation { grid-template-columns: 1fr 1fr; gap: 15px }
+  .allocation>div:first-child { grid-column: 1/-1 }
+  .allocation>div:nth-child(2) strong { margin-top: 6px }
+  .allocation>div:last-child strong { margin-top: 2px }
+  .allocation span, .allocation label { font-size: .77rem }
+  .measures { gap: 14px }
+  .forecast { padding: 12px 14px }
+}
+@media(max-width:375px){
+  .field.date, .field.time { grid-column: 1/-1 }
+  .metric p strong { font-size: 1.08rem }
+}
+@media(max-height:550px){
+  .plan-layout aside { position: static }
+}

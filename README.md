@@ -1,0 +1,95 @@
+# EDMO 360 Campaign Planner
+
+Connected University’s fictional marketing workspace. Marketing users can create an event brief, compare four campaign recommendations, edit channel budgets and save their selections. The browser uses Express sessions and SQLite. Admissions advisors see an access-denied screen.
+
+[Technical requirements](docs/technical-requirements.md) · [48-hour schedule](docs/48-hour-plan.md) · [Printable guide](output/pdf/EDMO-360-Requirements-and-48-Hour-Plan.pdf)
+
+## Run locally
+
+From the project root with Node.js 24 and npm, run these four commands. Windows PowerShell can use `npm.cmd`.
+
+```sh
+npm ci
+npm run setup
+npm run build
+npm start
+```
+
+Open [the local app](http://127.0.0.1:3000). The setup command creates a local `.env` with independent random passwords and preserves any existing file. Open it locally to find the password for your chosen demo account. Keep this file out of Git. Both passwords must be distinct and at least 12 characters long.
+
+| Sign-in choice | Fictional email | Password variable |
+| --- | --- | --- |
+| Marketing | marketing@example.edu | `MARKETING_PASSWORD` |
+| Admissions advisor | advisor@example.edu | `ADVISOR_PASSWORD` |
+
+1. Choose Marketing, enter its password, select **New campaign** and complete the brief. **Use sample brief** fills a fictional Online MBA webinar.
+2. Select Google Search, Meta and LinkedIn. The forecast shows 96 of 100 registrations for $3,400. Raise Meta to $1,100 and it shows 100 registrations for $3,500, with $500 left.
+3. Wait for **All changes saved**, then refresh. Stop the server, run `npm start` again and reload. The brief and channel choices persist in `data/planner.sqlite`.
+4. Sign out and choose Admissions advisor using the other password. The planner stays hidden. Opening `/planner` or `/api/plans` directly returns 403. An unsigned API request returns 401.
+
+An existing title-only draft remains available under **Saved drafts**. Choose **Complete brief** to add the missing event details. The app saves channel choices and valid budgets automatically. A brief edit preserves selected channels and custom budgets. When budgets still match the suggested split, changing the paid budget updates the split. Forecasts warn about overspending and shortfalls without blocking a save. The channel costs are illustrative planning assumptions.
+
+Use `npm run build` after changing the React client. Server changes require a restart. The host process only listens on loopback during local development.
+
+## Verification
+
+| Command | Coverage |
+| --- | --- |
+| `npm test` | 34 tests cover amounts, campaign rules, server authorization, event validation, version checks, restart recovery and transactional rollback. |
+| `npm run test:browser` | After building, run five Playwright tests. They cover desktop and mobile workflows, restart recovery, concurrent edits, failed saves, sign-out and advisor denial. |
+| `npm run verify` | Build and run all 39 automated tests. Each browser test uses its own database and random credentials. |
+| `npm run demo` | Run the original offline recommendation and text generation example with a fixture. No real approval or launch occurs. |
+
+Browser tests use installed Chrome on Windows. Use `BROWSER_CHANNEL=msedge` for Edge, or install Chromium with `npx playwright install chromium` on Linux or macOS. Screenshots and temporary test databases are under ignored `test-results/`. The audit rollback test deliberately raises a SQLite error and verifies no partial write survives.
+
+## Architecture
+
+```text
+React / Vite  ->  Express server  ->  SQLite (one process, one disk)
+                  session lookup      users, sessions
+                  Marketing guard     plans, brief and option revisions, audit_events
+                  plan routes         transactional writes
+```
+
+- `server/index.js` opens SQLite, applies ordered SQL migrations, and starts the HTTP server. `/healthz` is public and checks database access.
+- `server/auth.js` authenticates the two demo identities from server configuration. An HttpOnly cookie contains an opaque session token. SQLite stores the token digest, user ID and eight-hour expiry. Sign-in rotates the session and sign-out revokes it. All planner APIs use the server-resolved role. Production cookies require HTTPS outside localhost.
+- `server/plans.js` and `server/campaign.js` validate briefs and channel edits. The server owns channel rates, estimates, status, revision and time. Briefs, options and audit events commit together. Competing edits get 409 and invalid fields get 422.
+- `src/ui/` contains the login, access-denied and draft screens. `src/planner/` contains the distinct campaign rules and offline template generator tested in Phase 0.
+
+### Current HTTP surface
+
+| Method and path | Purpose |
+| --- | --- |
+| GET, POST, DELETE `/api/session` | Read identity, sign in with email and password, or sign out. |
+| GET, POST `/api/plans` | List drafts or create one from `title` or a complete `brief`. |
+| GET, PATCH `/api/plans/{id}` | Read a plan or edit its title, brief or channel options with the current `revision`. |
+| GET `/api/plans/{id}/audit` | Review actor, time, action, target and revision in order. |
+
+Send JSON bodies and the `X-Edmo-Client: planner` header for mutations. Planner access is checked before the database lookup. Tests include forged role fields and unauthorized requests to planned routes. This verifies the authorization boundary only for features that have yet to be built.
+
+## Local deployment rehearsal
+
+The [Dockerfile](Dockerfile) builds the client and starts one non-root Node process. [Compose](compose.yaml) binds [localhost port 3100](http://localhost:3100) and uses a separate named volume. It does not share the native server’s database. Use the same Compose project name to preserve the volume.
+
+With Docker Desktop running, complete the dependency and password setup above and run the following from the project root.
+
+```sh
+docker compose -p edmo-phase1-local up --build -d --wait
+node --env-file=.env scripts/check-container.js seed
+docker compose -p edmo-phase1-local up -d --force-recreate --wait
+node --env-file=.env scripts/check-container.js
+```
+
+The first check creates one fictional webinar if absent. The second checks recovery without inserting anything. Compare the returned ID and update time. Both checks use Chrome to verify Marketing access and advisor denial. Stop the service without deleting the volume with `docker compose -p edmo-phase1-local stop`. Start it again with `docker compose -p edmo-phase1-local start`.
+
+### Later hosted deployment
+
+No external deployment has been made. [Railway configuration](railway.json) is prepared for a single instance using the Dockerfile and `/healthz`. Before starting it, attach a durable volume writable by the container’s `node` user at `/data`, use `DATABASE_PATH=/data/planner.sqlite` and configure separate demo passwords through the host's secret settings. Serve via HTTPS. Inspect health, repeat the sign-in and restart checks on the deployed URL, then record the working URL and repository link for submission. Never push keys, credentials or SQLite files.
+
+## Remaining scope
+
+Phase 3 adds plan approval and generated assets. Later work implements asset approvals, launch confirmation and receipt history. The offline promise matcher can miss paraphrases and needs human review. An LLM adapter and chat are optional. All data must be fictional and all launches simulated.
+
+## AI assistance
+
+OpenAI Codex reviewed the assignment and drafted the technical plan, project files, offline rule examples, local app and tests. It ran the build, server tests, browser flows and local container checks. The application has no runtime AI dependency.

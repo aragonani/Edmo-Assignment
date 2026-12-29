@@ -1,0 +1,12 @@
+services:
+  planner:
+    build: .
+    environment:
+      MARKETING_PASSWORD: ${MARKETING_PASSWORD:?Run npm run setup first}
+      ADVISOR_PASSWORD: ${ADVISOR_PASSWORD:?Run npm run setup first}
+    ports:
+      - "127.0.0.1:3100:3000"
+    volumes:
+      - planner_data:/data
+volumes:
+  planner_data:
