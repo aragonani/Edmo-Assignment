@@ -17,9 +17,10 @@ export function requiredKeys(channelIds) {
 // word order, including "admission is guaranteed" and "we guarantee a job".
 function promisesOutcome(text) {
   const normalized = text.normalize('NFKC').toLowerCase().replace(/[^a-z0-9%]+/g, ' ');
+  // ponytail: phrase matching is a heuristic. Expand regression cases or add human review when copy patterns grow.
   const outcome = /\b(admissions?|admitted|admit|acceptance|accepted|jobs?|employment|careers?|salar(?:y|ies)|placements?|outcomes?|success|scholarships?|hired|income|promotions?|results?|earnings?|degree|get in)\b/;
-  const promise = /\b(guarantee[ds]?|guaranteeing|promise[ds]?|assured|automatic(?:ally)?)\b|\b100 *%/;
-  const definite = /\b(will|you ll|we ll) (get|gain|secure|receive|land|find|earn|have|be offered|be granted|be admitted|be accepted|be hired|admit you|accept you)\b/;
+  const promise = /\b(guarantee[ds]?|guaranteeing|promise[ds]?|assur(?:e|es|ed|ing)|automatic(?:ally)?)\b|\b100 *%/;
+  const definite = /\b(will|you ll|we ll) (?:(?:definitely|certainly|surely|automatically) )?(get|gain|secure|receive|land|find|earn|have|be offered|be granted|be admitted|be accepted|be hired|admit you|accept you)\b/;
   return outcome.test(normalized) && (promise.test(normalized) || definite.test(normalized));
 }
 
@@ -46,7 +47,10 @@ export function checkContent(key, content) {
     const fields = Array.isArray(content.fields) ? content.fields : [];
     for (const field of fields) checkField('Field label', field.label);
     if (!fields.some(field => field.id === 'emailConsent' && field.type === 'checkbox' &&
-      /\be[- ]?mail\b/i.test(field.label))) errors.push('Add an email consent checkbox.');
+      /\be[- ]?mail\b/i.test(field.label) &&
+      /\b(consent|agree|permission|opt[ -]?in|subscribe|receive)\b/i.test(field.label))) {
+      errors.push('Add an email consent checkbox.');
+    }
   } else {
     throw new Error('Unknown asset.');
   }

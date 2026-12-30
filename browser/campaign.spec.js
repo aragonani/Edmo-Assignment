@@ -104,7 +104,26 @@ for (const width of [1440, 390]) {
       await page.getByRole('link', { name: 'All campaigns' }).click();
       await page.getByRole('link', { name: 'View plan' }).click();
       await checkForecast(page, '100 of 100', '$3,500 of $4,000', '$500 left');
-      await expect(page.getByRole('button', { name: /approve|launch/i })).toHaveCount(0);
+      await page.getByRole('button', { name: /Approve plan/ }).click();
+      await expect(page.getByRole('heading', { name: 'Generated drafts' })).toBeVisible();
+      for (const label of ['Google Search ad', 'Meta ad', 'LinkedIn ad', 'Landing page', 'Registration form']) {
+        await expect(page.getByRole('heading', { name: label, exact: true })).toBeVisible();
+      }
+      await expect(page.getByText('0 of 5 approved')).toBeVisible();
+      await expect(page.getByText('Consent checkbox')).toBeVisible();
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await screenshot('approved');
+      await expect(page.getByRole('checkbox', { name: 'Meta' })).toBeDisabled();
+      await page.reload();
+      await expect(page.getByText('0 of 5 approved')).toBeVisible();
+      await page.getByRole('button', { name: 'Edit plan' }).click();
+      await expect(page.getByText(/require a new approval/)).toBeVisible();
+      await page.getByLabel('Meta budget').fill('1200');
+      await expect(page.getByText('All changes saved')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Generated drafts' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Approve plan/ })).toBeEnabled();
+      await page.getByRole('button', { name: /Approve plan/ }).click();
+      await expect(page.getByText('0 of 5 approved')).toBeVisible();
       expect(errors).toEqual([]);
     } finally {
       await server.stop();
@@ -161,3 +180,79 @@ test('a sample brief supports clock errors, delayed saves, retries and stale edi
     await server.stop();
   }
 });
+
+for (const width of [1440, 390]) {
+  test('I4: review, correct, regenerate and approve assets at ' + width, async ({ page }, info) => {
+    test.setTimeout(90000);
+    const env = testEnv(info);
+    let server = await start(env);
+    const origin = server.origin;
+    const article = name => page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    try {
+      await signIn(page, origin, env);
+      await page.getByRole('button', { name: 'Use sample brief' }).click();
+      await page.getByRole('button', { name: 'Get recommendations' }).click();
+      await page.getByRole('checkbox', { name: 'Google Search' }).check();
+      await expect(page.getByText('All changes saved')).toBeVisible();
+      await page.getByRole('button', { name: /Approve plan/ }).click();
+      const google = article('Google Search ad');
+      const landing = article('Landing page');
+      const form = article('Registration form');
+      await expect(page.getByText('0 of 3 approved')).toBeVisible();
+      await google.getByRole('button', { name: 'Edit Google Search ad' }).click();
+      await google.getByLabel('Headline').fill('a'.repeat(31));
+      await expect(google.getByText('31 / 30 characters')).toBeVisible();
+      await google.getByRole('button', { name: 'Save draft' }).click();
+      await google.getByRole('button', { name: 'Approve Google Search ad' }).click();
+      await expect(google.getByRole('alert')).toContainText('Resolve the checks');
+      await google.getByRole('button', { name: 'Edit Google Search ad' }).click();
+      await google.getByLabel('Headline').fill('Meet the admissions team');
+      await google.getByLabel('Description').fill('Admission is guaranteed.');
+      await google.getByRole('button', { name: 'Save draft' }).click();
+      await google.getByRole('button', { name: 'Approve Google Search ad' }).click();
+      await expect(google.getByRole('alert')).toContainText('promises');
+      await google.getByRole('button', { name: 'Edit Google Search ad' }).click();
+      await google.getByLabel('Description').fill('Meet the team and explore the program.');
+      await google.getByRole('button', { name: 'Save draft' }).click();
+      await google.getByRole('button', { name: 'Approve Google Search ad' }).click();
+      await expect(page.getByText('1 of 3 approved')).toBeVisible();
+      await google.getByRole('button', { name: 'Regenerate Google Search ad' }).click();
+      await expect(page.getByText('0 of 3 approved')).toBeVisible();
+      await expect(google.getByText(/Draft · v/)).toBeVisible();
+      await google.getByRole('button', { name: 'Approve Google Search ad' }).click();
+      await landing.getByRole('button', { name: 'Edit Landing page' }).click();
+      await landing.getByLabel('Body').fill('You will get a job.');
+      await landing.getByRole('button', { name: 'Save draft' }).click();
+      await landing.getByRole('button', { name: 'Approve Landing page' }).click();
+      await expect(landing.getByRole('alert')).toContainText('promises');
+      await landing.getByRole('button', { name: 'Edit Landing page' }).click();
+      await landing.getByLabel('Body').fill('Meet the team and explore the program.');
+      await landing.getByRole('button', { name: 'Save draft' }).click();
+      await landing.getByRole('button', { name: 'Approve Landing page' }).click();
+      await form.getByRole('button', { name: 'Edit Registration form' }).click();
+      await form.getByLabel('Include email consent checkbox').uncheck();
+      await form.getByRole('button', { name: 'Save draft' }).click();
+      await form.getByRole('button', { name: 'Approve Registration form' }).click();
+      await expect(form.getByRole('alert')).toContainText('consent');
+      await form.getByRole('button', { name: 'Edit Registration form' }).click();
+      await form.getByLabel('Include email consent checkbox').check();
+      await form.getByRole('button', { name: 'Save draft' }).click();
+      await form.getByRole('button', { name: 'Approve Registration form' }).click();
+      await expect(page.getByText('3 of 3 approved')).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath('asset-review.png'), fullPage: true });
+      await server.stop();
+      server = await start({ ...env, PORT: new URL(origin).port });
+      await page.reload();
+      await expect(page.getByText('3 of 3 approved')).toBeVisible();
+      await google.getByRole('button', { name: 'Edit Google Search ad' }).click();
+      await google.getByLabel('Headline').fill('Explore the program');
+      await google.getByRole('button', { name: 'Save draft' }).click();
+      await expect(page.getByText('2 of 3 approved')).toBeVisible();
+    } finally {
+      await server.stop();
+    }
+  });
+}

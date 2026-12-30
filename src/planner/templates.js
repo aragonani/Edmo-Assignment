@@ -10,7 +10,7 @@ export const templates = {
       return {
         title,
         body: `Join Connected University on ${startsAt} for our ${program} ${eventType}. ` +
-          `This session is designed for ${audience.toLowerCase()}. ` +
+          `This session is designed for ${audience}. ` +
           (alternate ? 'Bring your questions about the curriculum.' : 'Meet the team and learn how to apply.'),
         cta: alternate ? 'Save your spot' : 'Register for the event',
       };

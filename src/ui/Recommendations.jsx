@@ -4,6 +4,7 @@ import { BriefcaseBusiness, CalendarDays, Check, CloudCheck, CircleAlert, CloudU
 import { budgetError, parseDollars } from '../planner/brief.js';
 import { estimate, summarize } from '../planner/recommendations.js';
 import { request } from './api.js';
+import { Assets } from './Assets.jsx';
 
 const icons = { google: Search, meta: Infinity, linkedin: BriefcaseBusiness, retargeting: MousePointerClick };
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 });
@@ -137,7 +138,26 @@ function SaveState({ error, retry, pending, invalid }) {
 
 export function Recommendations({ plan, setPlan, edit }) {
   const edits = useChannelEdits(plan, setPlan);
+  const [editingPlan, setEditingPlan] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approvalError, setApprovalError] = useState(null);
+  const [reviewingAsset, setReviewingAsset] = useState(false);
   const { brief } = plan;
+  const locked = plan.status === 'approved' && !editingPlan;
+  const selected = edits.rows.filter(row => row.selected).length;
+  async function approvePlan() {
+    setApproving(true);
+    setApprovalError(null);
+    try {
+      const result = await request('plans/' + plan.id + '/approve', 'POST', { revision: plan.revision });
+      setPlan(result);
+      setEditingPlan(false);
+    } catch (error) {
+      setApprovalError(error);
+    } finally {
+      setApproving(false);
+    }
+  }
   const when = new Date(brief.startsAt).toLocaleString('en-US', {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: 'numeric', minute: '2-digit', timeZone: brief.timeZone, timeZoneName: 'short',
@@ -151,7 +171,7 @@ export function Recommendations({ plan, setPlan, edit }) {
           <span><Users size={16} /> {brief.audience}</span>
         </div>
       </div>
-      <button onClick={edit} disabled={edits.pending || Boolean(edits.error)}>
+      <button onClick={edit} disabled={locked || approving || edits.pending || edits.invalid || Boolean(edits.error)}>
         <Pencil size={16} /> Edit brief
       </button>
     </div>
@@ -159,8 +179,27 @@ export function Recommendations({ plan, setPlan, edit }) {
       <aside><Forecast brief={brief} rows={edits.rows} /></aside>
       <section className="options">
         <div className="options-title"><h2>Recommendations</h2><SaveState {...edits} /></div>
-        <p>Select channels and edit their budgets to compare the forecast with your goal.</p>
-        {edits.rows.map(row => <Channel key={row.id} row={row} change={edits.change} flush={edits.flush} />)}
+        <p>{locked ? 'This plan is approved. Edit the plan to change its brief or channels.' :
+          'Select channels and edit their budgets to compare the forecast with your goal.'}</p>
+        <fieldset className="channels" disabled={locked || approving}>
+          {edits.rows.map(row => <Channel key={row.id} row={row} change={edits.change} flush={edits.flush} />)}
+        </fieldset>
+        {approvalError && <p role="alert">{approvalError.message} {approvalError.status === 409 && <a href="">Reload plan</a>}</p>}
+        <div className="plan-actions">
+          {locked
+            ? <button type="button" disabled={reviewingAsset} onClick={() => setEditingPlan(true)}>Edit plan</button>
+            : <>
+              {editingPlan && <button type="button" disabled={edits.pending || Boolean(edits.error)}
+                onClick={() => setEditingPlan(false)}>Cancel</button>}
+              {plan.status === 'draft' && <button className="primary" type="button" onClick={approvePlan}
+                disabled={!selected || edits.pending || edits.invalid || Boolean(edits.error) || approving}>
+                {approving ? 'Generating drafts…' : 'Approve plan & generate drafts'}
+              </button>}
+            </>}
+        </div>
+        {!locked && plan.status === 'draft' && !selected && <p className="hint">Select at least one channel to approve the plan.</p>}
+        {editingPlan && <p className="hint">Changing the plan will require a new approval and generate fresh drafts.</p>}
+        {locked && <Assets plan={plan} setPlan={setPlan} onBusy={setReviewingAsset} />}
       </section>
     </div>
   </>;
