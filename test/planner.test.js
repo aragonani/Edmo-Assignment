@@ -79,6 +79,17 @@ test('a regular email input cannot substitute for the email consent checkbox', a
   assert.match(checkContent('form', form)[0], /consent/);
 });
 
+test('consent must be an opt-in label and common definite promises are detected', async () => {
+  const form = await templates.generate(brief, 'form');
+  form.fields[2].label = 'Email address';
+  assert.match(checkContent('form', form).join(' '), /consent/);
+  form.fields[2].label = 'Email consent';
+  assert.deepEqual(checkContent('form', form), []);
+  for (const description of ['You will definitely get a job.', 'We assure you admission.']) {
+    assert.match(checkContent('google', { headline: 'Explore the program', description }).join(' '), /promises/);
+  }
+});
+
 test('generation requires plan approval and at least one selected option', () => {
   assert.throws(() => requireApprovedPlan({ ...plan, status: 'draft' }), /Approve/);
   assert.throws(() => requiredKeys([]), /Select/);

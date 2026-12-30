@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { openDatabase } from '../server/database.js';
 import { createApp } from '../server/app.js';
+import { templates } from '../src/planner/templates.js';
+import { checkContent } from '../src/planner/review.js';
 
 const config = { marketingPassword: randomUUID(), advisorPassword: randomUUID(), secure: false };
 const credentials = role => ({ email: role + '@example.edu', password: config[role + 'Password'] });
@@ -276,4 +278,213 @@ test('a rejected budget audit write rolls back the snapshot and the plan revisio
   assert.equal(update.status, 500);
   assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), saved);
   assert.equal(db.prepare('SELECT COUNT(*) AS count FROM plan_options').get().count, 4);
+});
+
+test('I3: approval requires a current selection and creates one asset per channel plus shared drafts', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'edmo-approval-'));
+  const path = join(dir, 'planner.sqlite');
+  const first = await fixture(t, path);
+  const actor = await first.login('marketing');
+  const advisor = await first.login('advisor');
+  await first.send('POST', 'plans', actor, { brief: webinar });
+  assert.equal((await first.send('GET', 'plans/1/assets', actor)).status, 409);
+  assert.equal((await first.send('POST', 'plans/1/approve', actor, { revision: 1 })).status, 422);
+  await first.send('PATCH', 'plans/1', actor, { revision: 1,
+    options: ['google', 'meta', 'linkedin'].map(id => ({ id, selected: true })) });
+  assert.equal((await first.send('POST', 'plans/1/approve', actor, { revision: 1 })).status, 409);
+  assert.equal((await first.send('POST', 'plans/1/approve', advisor, { revision: 2 })).status, 403);
+  const response = await first.send('POST', 'plans/1/approve', actor, { revision: 2 });
+  assert.equal(response.status, 200);
+  const approved = await response.json();
+  assert.equal(approved.status, 'approved');
+  assert.equal(approved.revision, 2);
+  assert.deepEqual(approved.assets.map(a => a.key), ['google', 'meta', 'linkedin', 'landing', 'form']);
+  assert.ok(approved.assets.every(a => a.version === 1 && a.approvedVersion === null));
+  assert.match(approved.assets[0].content.description, /Online MBA/);
+  assert.deepEqual(checkContent('google', approved.assets[0].content), []);
+  assert.match(approved.assets[3].content.body, /Jan 14, 2027/);
+  assert.ok(approved.assets[4].content.fields.some(field => field.id === 'emailConsent'));
+  assert.equal((await first.send('POST', 'plans/1/approve', actor, { revision: 2 })).status, 409);
+  assert.equal((await first.send('POST', 'plans/1/assets/google/regenerate', actor, {})).status, 422);
+  assert.equal((await first.send('POST', 'plans/1/launch', actor, {})).status, 404);
+  const audit = await (await first.send('GET', 'plans/1/audit', actor)).json();
+  assert.equal(audit.filter(row => row.action === 'plan.approved').length, 1);
+  assert.equal(audit.at(-1).actor, 'marketing@example.edu');
+  await first.close();
+  const second = await fixture(t, path);
+  t.after(() => rmSync(dir, { recursive: true }));
+  assert.deepEqual(await (await second.send('GET', 'plans/1', actor)).json(), approved);
+  assert.deepEqual(await (await second.send('GET', 'plans/1/assets', actor)).json(), approved.assets);
+  const changed = await (await second.send('PATCH', 'plans/1', actor,
+    { revision: 2, options: [{ id: 'meta', budgetCents: 110000 }] })).json();
+  assert.equal(changed.status, 'draft');
+  assert.equal(changed.revision, 3);
+  assert.deepEqual(changed.assets, []);
+  assert.equal((await second.send('GET', 'plans/1/assets', actor)).status, 409);
+  const again = await (await second.send('POST', 'plans/1/approve', actor, { revision: 3 })).json();
+  assert.equal(again.assets.length, 5);
+  assert.equal(second.db.prepare('SELECT count(*) AS n FROM assets').get().n, 10);
+});
+
+test('approval and all generated assets roll back if the audit write fails', async t => {
+  const { send, login, db } = await fixture(t);
+  t.mock.method(console, 'error', () => {});
+  const actor = await login('marketing');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  db.exec("CREATE TRIGGER fail_approval BEFORE INSERT ON audit_events WHEN NEW.action = 'plan.approved' BEGIN SELECT RAISE(ABORT,'test'); END;");
+  assert.equal((await send('POST', 'plans/1/approve', actor, { revision: 2 })).status, 500);
+  const plan = await (await send('GET', 'plans/1', actor)).json();
+  assert.equal(plan.status, 'draft');
+  assert.deepEqual(plan.assets, []);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 0);
+});
+
+test('a concurrent edit prevents approval of stale generated content', async t => {
+  const { send, login, db } = await fixture(t);
+  const actor = await login('marketing');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  let release;
+  let started;
+  const generatorStarted = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const generate = templates.generate.bind(templates);
+  t.mock.method(templates, 'generate', async (...args) => {
+    started();
+    await gate;
+    return generate(...args);
+  });
+  const approval = send('POST', 'plans/1/approve', actor, { revision: 2 });
+  await generatorStarted;
+  const edit = await send('PATCH', 'plans/1', actor, { revision: 2, title: 'Changed event' });
+  assert.equal(edit.status, 200);
+  release();
+  assert.equal((await approval).status, 409);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 0);
+  const plan = await (await send('GET', 'plans/1', actor)).json();
+  assert.equal(plan.status, 'draft');
+  assert.equal(plan.title, 'Changed event');
+});
+
+test('I4: server blocks invalid copy and consent, then accepts corrected current versions', async t => {
+  const { send, login } = await fixture(t);
+  const actor = await login('marketing');
+  const advisor = await login('advisor');
+  await send('POST', 'plans', actor, { brief: webinar });
+  assert.equal((await send('POST', 'plans/1/assets/google/approve', actor, { revision: 1, version: 1 })).status, 409);
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  let plan = await (await send('POST', 'plans/1/approve', actor, { revision: 2 })).json();
+  const mutate = async (key, content) => {
+    const asset = plan.assets.find(item => item.key === key);
+    const response = await send('PATCH', 'plans/1/assets/' + key, actor, { revision: plan.revision, version: asset.version, content });
+    assert.equal(response.status, 200);
+    plan = await response.json();
+  };
+  const approve = async key => {
+    const asset = plan.assets.find(item => item.key === key);
+    return send('POST', 'plans/1/assets/' + key + '/approve', actor, { revision: plan.revision, version: asset.version });
+  };
+  await mutate('google', { headline: 'a'.repeat(31), description: 'b'.repeat(91) });
+  let response = await approve('google');
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).issues.length, 2);
+  await mutate('google', { headline: 'a'.repeat(30), description: 'b'.repeat(90) });
+  response = await approve('google');
+  assert.equal(response.status, 200);
+  plan = await response.json();
+  assert.equal(plan.assets[0].approvedVersion, plan.assets[0].version);
+  assert.ok(Date.parse(plan.assets[0].approvedAt));
+  const same = await approve('google');
+  assert.equal(same.status, 200);
+  await mutate('google', { headline: 'Guaranteed admission', description: 'Learn more' });
+  assert.equal(plan.assets[0].approvedVersion, null);
+  response = await approve('google');
+  assert.equal(response.status, 422);
+  assert.match((await response.json()).issues.join(' '), /promises/);
+  const landing = plan.assets.find(a => a.key === 'landing');
+  await mutate('landing', { ...landing.content, body: 'You will get a job.' });
+  assert.match((await (await approve('landing')).json()).issues.join(' '), /promises/);
+  const form = plan.assets.find(a => a.key === 'form');
+  await mutate('form', { ...form.content, fields: form.content.fields.filter(f => f.id !== 'emailConsent') });
+  response = await approve('form');
+  assert.equal(response.status, 422);
+  assert.match((await response.json()).issues.join(' '), /consent/);
+  await mutate('form', form.content);
+  assert.equal((await approve('form')).status, 200);
+  assert.equal((await send('PATCH', 'plans/1/assets/google', advisor,
+    { revision: 2, version: plan.assets[0].version, content: plan.assets[0].content })).status, 403);
+  assert.equal((await send('POST', 'plans/1/assets/google/approve', advisor, { revision: 2, version: 1 })).status, 403);
+  const audit = await (await send('GET', 'plans/1/audit', actor)).json();
+  assert.equal(audit.filter(event => event.action === 'asset.approved' && event.target === 'google').length, 1);
+  assert.ok(audit.filter(event => event.action.startsWith('asset.')).every(event =>
+    event.actor === 'marketing@example.edu' && Date.parse(event.time) && event.assetVersion > 0));
+});
+
+test('regeneration and stale writes invalidate approval and retain versioned audit records', async t => {
+  const { send, login } = await fixture(t);
+  const actor = await login('marketing');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  await send('POST', 'plans/1/approve', actor, { revision: 2 });
+  await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 1 });
+  const response = await send('POST', 'plans/1/assets/google/regenerate', actor, { revision: 2, version: 1 });
+  assert.equal(response.status, 200);
+  const updated = await response.json();
+  assert.equal(updated.assets[0].version, 2);
+  assert.equal(updated.assets[0].approvedVersion, null);
+  assert.equal(updated.assets[0].approvedAt, null);
+  assert.equal(updated.assets[0].content.headline, 'Meet the admissions team');
+  assert.equal((await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 1 })).status, 409);
+  assert.equal((await send('POST', 'plans/1/assets/meta/approve', actor, { revision: 2, version: 1 })).status, 404);
+  const malformed = await send('PATCH', 'plans/1/assets/form', actor, { revision: 2, version: 1,
+    content: { title: 'Form', fields: [{ id: 'emailConsent', type: 'checkbox', label: 'email', hidden: true }] } });
+  assert.equal(malformed.status, 422);
+  await send('PATCH', 'plans/1', actor, { revision: 2, title: 'Changed' });
+  assert.equal((await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 2 })).status, 409);
+  const audit = await (await send('GET', 'plans/1/audit', actor)).json();
+  assert.deepEqual(audit.filter(e => e.target === 'google' && e.action.startsWith('asset.')).map(e =>
+    [e.action, e.assetVersion]), [['asset.approved', 1], ['asset.regenerated', 2]]);
+});
+
+test('asset updates and approval roll back when their audit record fails', async t => {
+  const { send, login, db } = await fixture(t);
+  t.mock.method(console, 'error', () => {});
+  const actor = await login('marketing');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  const initial = await (await send('POST', 'plans/1/approve', actor, { revision: 2 })).json();
+  db.exec("CREATE TRIGGER fail_asset BEFORE INSERT ON audit_events WHEN NEW.action LIKE 'asset.%' BEGIN SELECT RAISE(ABORT,'test'); END;");
+  const content = { headline: 'Revised', description: 'Learn more' };
+  assert.equal((await send('PATCH', 'plans/1/assets/google', actor, { revision: 2, version: 1, content })).status, 500);
+  assert.equal((await send('POST', 'plans/1/assets/google/regenerate', actor, { revision: 2, version: 1 })).status, 500);
+  assert.equal((await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 1 })).status, 500);
+  assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), initial);
+});
+
+test('a concurrent edit wins over an in-flight regeneration', async t => {
+  const { send, login } = await fixture(t);
+  const actor = await login('marketing');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  await send('POST', 'plans/1/approve', actor, { revision: 2 });
+  let release;
+  let started;
+  const entered = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const generate = templates.generate.bind(templates);
+  t.mock.method(templates, 'generate', async (...args) => {
+    started();
+    await gate;
+    return generate(...args);
+  });
+  const regenerating = send('POST', 'plans/1/assets/google/regenerate', actor, { revision: 2, version: 1 });
+  await entered;
+  const content = { headline: 'My new headline', description: 'Explore the program.' };
+  assert.equal((await send('PATCH', 'plans/1/assets/google', actor, { revision: 2, version: 1, content })).status, 200);
+  release();
+  assert.equal((await regenerating).status, 409);
+  const saved = await (await send('GET', 'plans/1', actor)).json();
+  assert.equal(saved.assets[0].version, 2);
+  assert.deepEqual(saved.assets[0].content, content);
 });

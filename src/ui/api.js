@@ -14,6 +14,7 @@ export async function request(route, method = 'GET', data) {
     const error = new Error(result.error || 'Request failed. Please retry.');
     error.status = res.status;
     error.fields = result.fields;
+    error.issues = result.issues;
     throw error;
   }
   return result;
