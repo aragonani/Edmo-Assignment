@@ -82,3 +82,12 @@ export function checkLaunch(plan, assets, confirmed) {
     checkApproval(plan, asset);
   }
 }
+
+export function launchSummary({ options, totals, assets }) {
+  return {
+    channels: options.filter(option => option.selected).map(({ id, label, budgetCents }) =>
+      ({ id, label, budgetCents })),
+    spendCents: totals.spendCents,
+    versions: Object.fromEntries(assets.map(asset => [asset.key, asset.version])),
+  };
+}

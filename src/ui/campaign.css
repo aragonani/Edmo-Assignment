@@ -31,6 +31,7 @@ a { color: var(--action); text-underline-offset: 3px }
 .drafts div a { color: var(--ink) }
 .drafts a:hover, .back:hover { text-decoration: underline }
 .open-plan { font-size: .88rem; flex: none; padding: 12px 4px }
+.drafts div + .open-plan { margin-left: auto }
 .campaign { padding-top: 28px }
 .back { font-size: .875rem; margin: 0 0 22px; min-height: 24px }
 .brief-page { max-width: 900px; margin: 0 auto }
@@ -105,6 +106,37 @@ a { color: var(--action); text-underline-offset: 3px }
 .asset-error { margin-top: 12px }
 .asset-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 18px }
 .asset-actions button.primary { min-height: 42px; padding: 0 16px; font-size: .9rem }
+.launch-panel, .receipt, .history, .launch-dialog {
+  background: white; color: var(--ink); border: 1px solid #d4dfdf; border-radius: 14px;
+  padding: 24px; overflow-wrap: anywhere
+}
+.launch-panel, .history { margin-top: 20px }
+.launch-panel {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  gap: 16px; background: #e6f4f0; border-color: #badbd3
+}
+.launch-panel h2, .receipt h2 { font-size: 1.2rem }
+.launch-panel p, .launch-dialog p, .receipt p { font-size: .9rem }
+.launch-panel p { margin-top: 5px }
+.launch-panel button:disabled { cursor: not-allowed }
+.launch-dialog { width: min(92%, 500px); padding: 28px }
+.launch-dialog::backdrop { background: rgb(9 34 42 / 56%) }
+.launch-dialog .plan-actions { flex-wrap: wrap }
+.launch-summary { font-size: .94rem; font-variant-numeric: tabular-nums }
+.launch-summary li { padding: 13px 0; gap: 10px; border-color: #dce5e5 }
+.launch-summary small { display: inline; margin: 0 0 0 3px }
+.launch-summary strong:last-child { margin-left: auto }
+.launch-summary li:last-child { color: var(--action); font-size: 1.05rem }
+.campaign:has(.receipt) { max-width: 760px }
+.receipt { padding: 32px }
+.receipt-status { display: flex; align-items: center; gap: 8px; color: var(--action); font-weight: 650; margin-bottom: 14px }
+.receipt h2 { margin-top: 32px }
+.receipt h1:focus { outline: none }
+.history summary { cursor: pointer; font-weight: 650; color: var(--action) }
+.history ol { padding: 0; margin: 18px 0 0 }
+.history li { flex-wrap: wrap; gap: 8px; justify-content: space-between; font-size: .92rem; padding: 14px 0; border-color: #dce5e5 }
+.history li:last-child { padding-bottom: 0 }
+.history time { font-size: .82rem; color: var(--muted) }
 .save-status { font-size: .84rem; font-weight: 560; color: var(--action) }
 .save-error { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .875rem }
 .channel, .forecast { padding: 21px 24px; border: 1px solid #d4dfdf; border-radius: 14px; background: white }
@@ -166,6 +198,10 @@ a { color: var(--action); text-underline-offset: 3px }
   .options input { scroll-margin-top: 190px }
 }
 @media(max-width:680px){
+  .receipt, .history, .launch-panel, .launch-dialog { padding: 18px }
+  .receipt h1 { font-size: 1.55rem }
+  .launch-panel button { width: 100% }
+  .launch-dialog .plan-actions button { padding: 0 12px; font-size: .9rem }
   .wrap { width: 90% }
   .workspace { padding: 34px 0 60px }
   .campaign { padding-top: 18px }

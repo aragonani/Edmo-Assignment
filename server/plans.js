@@ -1,8 +1,9 @@
 import { Router } from 'express';
+import { isDeepStrictEqual } from 'node:util';
 import { transaction } from './database.js';
 import { InvalidInput, prepareChange, restoreBrief } from './campaign.js';
 import { channels, estimate, summarize } from '../src/planner/recommendations.js';
-import { checkContent, requiredKeys } from '../src/planner/review.js';
+import { checkContent, checkLaunch, launchSummary, requiredKeys } from '../src/planner/review.js';
 import { templates } from '../src/planner/templates.js';
 
 const columns = 'id, title, revision, status, updated_at AS updatedAt';
@@ -19,9 +20,11 @@ export function plansRouter(db) {
     FROM plan_briefs WHERE plan_id = ? AND revision = ?`);
   const readOptions = db.prepare(`SELECT channel AS id, target, reason, cost_cents AS costCents,
     budget_cents AS budgetCents, selected FROM plan_options WHERE plan_id = ? AND revision = ? ORDER BY rowid`);
-  const readAssets = db.prepare(`SELECT key, content, version, approved_version AS approvedVersion,
+  const readAssets = db.prepare(`SELECT key, plan_revision AS planRevision, content, version, approved_version AS approvedVersion,
     approved_at AS approvedAt
     FROM assets WHERE plan_id = ? AND plan_revision = ? ORDER BY rowid`);
+  const readReceipt = db.prepare(`SELECT l.revision, u.email AS actor, l.launched_at AS time, l.snapshot
+    FROM launches l JOIN users u ON u.id = l.actor_id WHERE l.plan_id = ?`);
 
   function detail(plan) {
     const row = readBrief.get(plan.id, plan.revision);
@@ -32,10 +35,15 @@ export function plansRouter(db) {
       estimatedRegistrations: estimate(option),
     }));
     const totals = summarize(brief, options);
-    const assets = plan.status === 'approved'
+    const assets = plan.status !== 'draft'
       ? readAssets.all(plan.id, plan.revision).map(asset => ({ ...asset, content: JSON.parse(asset.content) }))
       : [];
-    return { ...plan, brief, options, totals, selectedCount: totals.channels.length, assets };
+    const state = { ...plan, brief, options, totals, selectedCount: totals.channels.length, assets };
+    if (plan.status === 'launched') {
+      const { snapshot, ...receipt } = readReceipt.get(plan.id);
+      state.receipt = { ...receipt, ...JSON.parse(snapshot) };
+    }
+    return state;
   }
 
   router.param('id', (req, res, next, id) => {
@@ -90,7 +98,7 @@ export function plansRouter(db) {
   router.get('/:id/assets', (req, res) => {
     const plan = read.get(req.params.id);
     if (!plan) return res.status(404).json(missing);
-    if (plan.status !== 'approved') return res.status(409).json({ error: 'Approve the plan to view drafts.' });
+    if (plan.status === 'draft') return res.status(409).json({ error: 'Approve the plan to view drafts.' });
     res.json(detail(plan).assets);
   });
 
@@ -198,6 +206,48 @@ export function plansRouter(db) {
       logAsset.run(current.plan.id, req.actor.id, 'asset.approved', current.asset.key, current.plan.revision, now, current.asset.version);
     });
     res.json(detail(read.get(current.plan.id)));
+  });
+
+  const launch = db.prepare(`UPDATE plans SET status = 'launched', updated_at = ?
+    WHERE id = ? AND revision = ? AND status = 'approved' RETURNING ${columns}`);
+  const addReceipt = db.prepare(`INSERT INTO launches (plan_id, revision, actor_id, launched_at, snapshot)
+    VALUES (?, ?, ?, ?, ?)`);
+
+  router.post('/:id/launch', (req, res) => {
+    const { revision, confirmed, versions } = req.body ?? {};
+    if (confirmed !== true) throw new InvalidInput('Confirm the simulated launch.');
+    if (!Number.isSafeInteger(revision) || !versions || typeof versions !== 'object' || Array.isArray(versions)) {
+      throw new InvalidInput('Plan revision and reviewed asset versions are required.');
+    }
+    // Hold the write lock from the final review through the receipt and audit writes.
+    const result = transaction(db, () => {
+      const plan = read.get(req.params.id);
+      if (!plan) return null;
+      if (plan.revision !== revision) return { error: 'The plan changed. Reload before launching.' };
+      if (plan.status === 'draft') return { error: 'Approve the current plan first.' };
+      const state = detail(plan);
+      const summary = state.receipt ?? launchSummary(state);
+      if (!isDeepStrictEqual(versions, summary.versions)) {
+        return { error: 'The assets changed. Reload and review the latest versions.' };
+      }
+      if (state.receipt) return state;
+      if (state.assets.some(asset => !validShape(asset.key, asset.content))) {
+        return { error: 'Invalid asset fields. Review the drafts before launching.' };
+      }
+      try {
+        checkLaunch({ ...plan, channels: state.totals.channels }, state.assets, confirmed);
+      } catch (error) {
+        return { error: error.message };
+      }
+      const now = new Date().toISOString();
+      const updated = launch.get(now, plan.id, revision);
+      addReceipt.run(plan.id, revision, req.actor.id, now, JSON.stringify(summary));
+      log.run(plan.id, req.actor.id, 'plan.launched', 'plan', revision, now);
+      return detail(updated);
+    });
+    if (!result) return res.status(404).json(missing);
+    if (result.error) return res.status(409).json(result);
+    res.json(result);
   });
 
   function save(req, res) {

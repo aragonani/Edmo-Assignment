@@ -5,10 +5,10 @@ import { budgetError, parseDollars } from '../planner/brief.js';
 import { estimate, summarize } from '../planner/recommendations.js';
 import { request } from './api.js';
 import { Assets } from './Assets.jsx';
+import { Launch } from './Launch.jsx';
+import { usd } from './format.js';
 
 const icons = { google: Search, meta: Infinity, linkedin: BriefcaseBusiness, retargeting: MousePointerClick };
-const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 });
-const usd = cents => money.format(cents / 100);
 const count = number => number.toLocaleString('en-US');
 
 function useChannelEdits(plan, setPlan) {
@@ -200,6 +200,7 @@ export function Recommendations({ plan, setPlan, edit }) {
         {!locked && plan.status === 'draft' && !selected && <p className="hint">Select at least one channel to approve the plan.</p>}
         {editingPlan && <p className="hint">Changing the plan will require a new approval and generate fresh drafts.</p>}
         {locked && <Assets plan={plan} setPlan={setPlan} onBusy={setReviewingAsset} />}
+        {locked && <Launch plan={plan} setPlan={setPlan} busy={reviewingAsset} />}
       </section>
     </div>
   </>;

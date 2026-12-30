@@ -43,7 +43,7 @@ test('I1: every planner operation denies anonymous and advisor access before rea
   const { send, login, db } = await fixture(t);
   const advisor = await login('advisor');
   for (const route of ['GET plans', 'POST plans', 'GET plans/1', 'PATCH plans/1',
-    'POST plans/1/approve', 'PATCH plans/1/assets/form', 'POST plans/1/assets/form/regenerate',
+    'POST plans/1/approve', 'GET plans/1/assets', 'PATCH plans/1/assets/form', 'POST plans/1/assets/form/regenerate',
     'POST plans/1/assets/form/approve', 'POST plans/1/launch', 'GET plans/1/audit']) {
     const [method, url] = route.split(' ');
     for (const [actor, status] of [['', 401], [advisor, 403]]) {
@@ -306,7 +306,7 @@ test('I3: approval requires a current selection and creates one asset per channe
   assert.ok(approved.assets[4].content.fields.some(field => field.id === 'emailConsent'));
   assert.equal((await first.send('POST', 'plans/1/approve', actor, { revision: 2 })).status, 409);
   assert.equal((await first.send('POST', 'plans/1/assets/google/regenerate', actor, {})).status, 422);
-  assert.equal((await first.send('POST', 'plans/1/launch', actor, {})).status, 404);
+  assert.equal((await first.send('POST', 'plans/1/launch', actor, {})).status, 422);
   const audit = await (await first.send('GET', 'plans/1/audit', actor)).json();
   assert.equal(audit.filter(row => row.action === 'plan.approved').length, 1);
   assert.equal(audit.at(-1).actor, 'marketing@example.edu');
@@ -487,4 +487,136 @@ test('a concurrent edit wins over an in-flight regeneration', async t => {
   const saved = await (await send('GET', 'plans/1', actor)).json();
   assert.equal(saved.assets[0].version, 2);
   assert.deepEqual(saved.assets[0].content, content);
+});
+
+async function launchFixture(t, path) {
+  const app = await fixture(t, path);
+  const actor = await app.login('marketing');
+  const call = (method, suffix, data) => app.send(method, 'plans/1' + suffix, actor, data);
+  const launch = body => call('POST', '/launch', body);
+  const history = async () => (await call('GET', '/audit')).json();
+  await app.send('POST', 'plans', actor, { brief: webinar });
+  await call('PATCH', '', { revision: 1, options: [
+    { id: 'google', selected: true }, { id: 'meta', selected: true, budgetCents: 110000 },
+    { id: 'linkedin', selected: true },
+  ] });
+  const body = { revision: 2, confirmed: true, versions: { google: 1, meta: 1, linkedin: 1, landing: 1, form: 1 } };
+  assert.equal((await launch(body)).status, 409);
+  await call('POST', '/approve', { revision: 2 });
+  assert.equal((await launch(body)).status, 409);
+  for (const key of Object.keys(body.versions)) {
+    assert.equal((await call('POST', '/assets/' + key + '/approve', { revision: 2, version: 1 })).status, 200);
+  }
+  return { ...app, actor, call, launch, history, body };
+}
+
+test('I5: confirmation must match the current plan and every reviewed version, even after reapproval', async t => {
+  const { launch, call, history, body } = await launchFixture(t);
+  const before = await history();
+  for (const confirmed of [undefined, false, 1, 'true']) {
+    assert.equal((await launch({ ...body, confirmed })).status, 422);
+  }
+  assert.equal((await launch({ ...body, versions: undefined })).status, 422);
+  assert.equal((await launch({ ...body, revision: 1 })).status, 409);
+  assert.equal((await launch({ ...body, versions: { ...body.versions, retargeting: 1 } })).status, 409);
+  assert.deepEqual(await history(), before);
+  await call('POST', '/assets/google/regenerate', { revision: 2, version: 1 });
+  const revised = { ...body, versions: { ...body.versions, google: 2 } };
+  assert.equal((await launch(revised)).status, 409);
+  await call('POST', '/assets/google/approve', { revision: 2, version: 2 });
+  assert.equal((await launch(body)).status, 409);
+  await call('PATCH', '/assets/landing', { revision: 2, version: 1,
+    content: { title: 'MBA webinar', body: 'Explore the program.', cta: 'Register' } });
+  revised.versions.landing = 2;
+  assert.equal((await launch(revised)).status, 409);
+  await call('POST', '/assets/landing/approve', { revision: 2, version: 2 });
+  const launched = await (await launch(revised)).json();
+  assert.deepEqual(launched.receipt.versions, revised.versions);
+});
+
+test('I5: server rechecks stored copy, consent and the exact asset set despite approval flags', async t => {
+  const { db, history, launch, body } = await launchFixture(t);
+  const before = await history();
+  const write = db.prepare('UPDATE assets SET content = ? WHERE key = ?');
+  for (const [key, change, message] of [
+    ['google', ad => { ad.headline = 'a'.repeat(31); }, /30 characters/],
+    ['landing', page => { page.body = 'Admission is guaranteed.'; }, /promises/],
+    ['form', form => { form.fields.pop(); }, /consent/],
+    ['form', form => { form.fields = form.fields.slice(2); }, /Invalid asset/],
+  ]) {
+    const { content } = db.prepare('SELECT content FROM assets WHERE key = ?').get(key);
+    const altered = JSON.parse(content);
+    change(altered);
+    write.run(JSON.stringify(altered), key);
+    const res = await launch(body);
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, message);
+    write.run(content, key);
+  }
+  db.exec("DELETE FROM assets WHERE key = 'form'");
+  delete body.versions.form;
+  assert.equal((await launch(body)).status, 409);
+  db.exec('DELETE FROM assets');
+  assert.equal((await launch({ ...body, versions: {} })).status, 409);
+  assert.deepEqual(await history(), before);
+});
+
+test('I5: concurrent confirmations return one frozen receipt, locked after restart and protected by role', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'edmo-launch-'));
+  const path = join(dir, 'planner.sqlite');
+  const first = await launchFixture(t, path);
+  const { actor, history, launch, body } = first;
+  const advisor = await first.login('advisor');
+  assert.equal((await first.send('POST', 'plans/1/launch', advisor, body)).status, 403);
+  const forged = { ...body, actor: 'advisor@example.edu', time: '1999', channels: [], spendCents: 1 };
+  const responses = await Promise.all([launch(forged), launch(forged)]);
+  assert.deepEqual(responses.map(res => res.status), [200, 200]);
+  const [saved, repeated] = await Promise.all(responses.map(res => res.json()));
+  assert.deepEqual(saved, repeated);
+  assert.equal(saved.status, 'launched');
+  assert.ok(Date.parse(saved.updatedAt));
+  assert.deepEqual(saved.receipt, {
+    revision: 2, actor: 'marketing@example.edu', time: saved.updatedAt, spendCents: 350000,
+    channels: [
+      { id: 'google', label: 'Google Search', budgetCents: 160000 },
+      { id: 'meta', label: 'Meta', budgetCents: 110000 },
+      { id: 'linkedin', label: 'LinkedIn', budgetCents: 80000 },
+    ], versions: body.versions,
+  });
+  const audit = await history();
+  assert.equal(audit.filter(row => row.action === 'plan.launched').length, 1);
+  assert.deepEqual(audit.at(-1), { actor: saved.receipt.actor, time: saved.receipt.time,
+    action: 'plan.launched', target: 'plan', revision: 2, assetVersion: null });
+  await first.close();
+  const { send, db } = await fixture(t, path);
+  t.after(() => rmSync(dir, { recursive: true }));
+  for (const [method, suffix] of [['PATCH', ''], ['POST', '/approve'], ['PATCH', '/assets/google'],
+    ['POST', '/assets/google/regenerate'], ['POST', '/assets/google/approve']]) {
+    assert.equal((await send(method, 'plans/1' + suffix, actor,
+      { revision: 2, version: 1, title: 'Changed', content: saved.assets[0].content })).status, 409);
+  }
+  for (const url of ['plans/1', 'plans/1/assets', 'plans/1/audit']) {
+    assert.equal((await send('GET', url, advisor)).status, 403);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM launches').get().n, 1);
+  assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), saved);
+  assert.deepEqual(await (await send('GET', 'plans/1/audit', actor)).json(), audit);
+});
+
+test('I6: receipt and audit failures both roll back launch and allow a clean retry', async t => {
+  const { db, launch, history, call, body } = await launchFixture(t);
+  const errors = t.mock.method(console, 'error', () => {});
+  const before = await history();
+  const plan = await (await call('GET', '')).json();
+  for (const table of ['launches', 'audit_events']) {
+    db.exec(`CREATE TRIGGER fail_launch BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'test'); END;`);
+    assert.equal((await launch(body)).status, 500);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM launches').get().n, 0);
+    assert.deepEqual(await (await call('GET', '')).json(), plan);
+    assert.deepEqual(await history(), before);
+    db.exec('DROP TRIGGER fail_launch');
+  }
+  assert.equal(errors.mock.callCount(), 2);
+  assert.equal((await launch(body)).status, 200);
+  assert.equal((await history()).length, before.length + 1);
 });
