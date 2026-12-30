@@ -3,8 +3,8 @@ import { ArrowLeft, ArrowRight, FileText, Pencil, FolderOpen, Plus, FilePlus2 } 
 import { request } from './api.js';
 import { Brief } from './Brief.jsx';
 import { Recommendations } from './Recommendations.jsx';
-
-const date = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+import { History, Receipt } from './Launch.jsx';
+import { timestamp } from './format.js';
 
 function Campaigns() {
   const [drafts, setDrafts] = useState(null);
@@ -46,11 +46,11 @@ function Campaigns() {
   return <main className="wrap workspace">
     <div className="page-heading">
       <div><h1>Campaign planner</h1>
-        <p>Create an event brief or pick up a saved draft.</p></div>
+        <p>Create a brief, continue a draft or review a launch receipt.</p></div>
       <a className="primary-link" href="/planner/new"><Plus size={19} /> New campaign</a>
     </div>
     <div className="list-heading">
-      <h2>Saved drafts</h2>
+      <h2>Saved campaigns</h2>
       <button className="quiet" type="button" disabled={pending || !drafts} onClick={() => edit({})}>
         <FilePlus2 size={17} /> Quick draft
       </button>
@@ -71,12 +71,12 @@ function Campaigns() {
     <ul className="drafts">{drafts?.map(draft => <li key={draft.id}>
       <FileText />
       <div><a href={'/planner/' + draft.id}>{draft.title}</a>
-        <small>Updated {date.format(new Date(draft.updatedAt))}</small>
+        <small>Updated {timestamp(draft.updatedAt)}</small>
       </div>
-      <button type="button" className="quiet" onClick={() => edit(draft)} disabled={pending}
-        aria-label={'Rename ' + draft.title}><Pencil size={15} /> Rename</button>
+      {draft.status !== 'launched' && <button type="button" className="quiet" onClick={() => edit(draft)} disabled={pending}
+        aria-label={'Rename ' + draft.title}><Pencil size={15} /> Rename</button>}
       <a className="open-plan" href={'/planner/' + draft.id}>
-        {draft.selectedCount === null ? 'Complete brief' : 'View plan'} <ArrowRight size={16} />
+        {draft.status === 'launched' ? 'View receipt' : draft.selectedCount === null ? 'Complete brief' : 'View plan'} <ArrowRight size={16} />
       </a>
     </li>)}</ul>
   </main>;
@@ -102,9 +102,11 @@ function Campaign({ id }) {
     <a className="back" href="/planner"><ArrowLeft size={16} /> All campaigns</a>
     {error ? <p role="alert">{error} <a href="">Reload</a></p>
       : !plan && id !== 'new' ? <p role="status">Loading campaign…</p>
+      : plan?.receipt ? <Receipt plan={plan} />
       : !plan?.brief || editing
         ? <Brief plan={plan} onCancel={() => setEditing(false)} onSaved={showPlan} />
         : <Recommendations plan={plan} setPlan={setPlan} edit={() => setEditing(true)} />}
+    {plan && <History plan={plan} />}
   </main>;
 }
 

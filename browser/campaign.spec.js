@@ -22,6 +22,119 @@ async function checkForecast(page, registrations, spend, remaining) {
 }
 
 for (const width of [1440, 390]) {
+  test('I5/I6: confirm once, reopen the receipt and inspect activity at ' + width, async ({ page }, info) => {
+    const env = testEnv(info);
+    let server = await start(env);
+    const origin = server.origin;
+    const api = origin + '/api/plans/1';
+    const history = async () => (await page.request.get(api + '/audit')).json();
+    const button = name => page.getByRole('button', { name, exact: true });
+    const review = button('Review launch');
+    const dialog = page.getByRole('dialog');
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    try {
+      await signIn(page, origin, env);
+      await button('Use sample brief').click();
+      await button('Get recommendations').click();
+      for (const name of labels.slice(0, 3)) await page.getByRole('checkbox', { name }).check();
+      await page.getByLabel('Meta budget').fill('1100');
+      await expect(page.getByText('All changes saved')).toBeVisible();
+      await button('Approve plan & generate drafts').click();
+      for (const name of ['Google Search ad', 'Meta ad', 'LinkedIn ad', 'Landing page', 'Registration form']) {
+        await expect(review).toBeDisabled();
+        await button('Approve ' + name).click();
+      }
+      await expect(review).toBeEnabled();
+      await button('Edit Meta ad').click();
+      await expect(review).toBeDisabled();
+      await button('Cancel').click();
+      await button('Regenerate Google Search ad').click();
+      await expect(page.getByText('4 of 5 approved')).toBeVisible();
+      await expect(review).toBeDisabled();
+      await button('Approve Google Search ad').click();
+      await expect(review).toBeEnabled();
+      const before = await history();
+      await review.click();
+      await expect(button('Cancel')).toBeFocused();
+      await expect(dialog).toContainText('$3,500');
+      await expect(dialog).toContainText('Google Search ad v2');
+      await expect(dialog).not.toContainText('Retargeting');
+      await page.screenshot({ path: info.outputPath('confirm.png') });
+      await page.keyboard.press('Escape');
+      await expect(review).toBeFocused();
+      await review.click();
+      await button('Cancel').click();
+      await expect(dialog).not.toBeVisible();
+      expect(await history()).toEqual(before);
+      expect((await (await page.request.get(api)).json()).status).toBe('approved');
+
+      await review.click();
+      if (width === 1440) {
+        // A second tab regenerates and reapproves while the old confirmation is open.
+        const { revision } = await (await page.request.get(api)).json();
+        for (const [action, version] of [['regenerate', 1], ['approve', 2]]) {
+          const response = await page.request.post(api + '/assets/meta/' + action, {
+            headers: { 'X-Edmo-Client': 'planner' }, data: { revision, version },
+          });
+          expect(response.status()).toBe(200);
+        }
+        await button('Confirm launch').click();
+        await expect(dialog.getByRole('alert')).toContainText('assets changed');
+        await expect(button('Confirm launch')).toBeDisabled();
+        await dialog.getByRole('link', { name: 'Reload plan' }).click();
+        await review.click();
+        await expect(dialog).toContainText('Meta ad v2');
+      } else {
+        // Lose the response after commit. A retry must recover the original receipt.
+        await page.route('**/api/plans/1/launch', async route => {
+          const response = await route.fetch();
+          expect(response.status()).toBe(200);
+          await route.abort();
+        }, { times: 1 });
+        await button('Confirm launch').click();
+        await expect(dialog.getByRole('alert')).toContainText('Connection lost');
+      }
+      await button('Confirm launch').click();
+      await expect(page.getByText('Simulated launch complete')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'What went live' })).toBeVisible();
+      await expect(page.getByRole('listitem')).toHaveCount(6);
+      await expect(page.getByText('$3,500', { exact: true })).toBeVisible();
+      await expect(page.getByText('Retargeting')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: /Edit|Approve|Regenerate|launch/i })).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('receipt.png'), fullPage: true });
+      await server.stop();
+      server = await start({ ...env, PORT: new URL(origin).port });
+      await page.reload();
+      await expect(page.getByText('Simulated launch complete')).toBeVisible();
+      await page.getByText('Activity history').click();
+      await expect(page.getByText('Simulated launch confirmed')).toHaveCount(1);
+      const events = await history();
+      await expect(page.getByRole('listitem').last()).toContainText('marketing@example.edu');
+      await expect(page.locator('time').last()).toHaveAttribute('datetime', events.at(-1).time);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath('history.png'), fullPage: true });
+      await page.getByRole('link', { name: 'All campaigns' }).click();
+      await expect(page.getByRole('button', { name: /Rename/ })).toHaveCount(0);
+      await page.getByRole('link', { name: 'View receipt' }).click();
+      await expect(page.getByText('Simulated launch complete')).toBeVisible();
+      await button('Sign out').click();
+      await page.getByText('Admissions advisor').click();
+      await page.getByLabel('Password', { exact: true }).fill(env.ADVISOR_PASSWORD);
+      await button('Sign in').click();
+      await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
+      expect((await page.goto(origin + '/planner/1')).status()).toBe(403);
+      await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible();
+      expect((await page.request.get(api + '/audit')).status()).toBe(403);
+      expect(errors).toEqual([]);
+    } finally {
+      await server.stop();
+    }
+  });
+}
+
+for (const width of [1440, 390]) {
   test('I2: complete webinar, compare forecasts and recover saved choices at ' + width, async ({ page }, info) => {
     const env = testEnv(info);
     let server = await start(env);
