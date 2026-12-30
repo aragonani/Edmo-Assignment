@@ -1,12 +1,37 @@
 services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) {
+            if (e.code !== 94) throw e;
+            rs.initiate({_id:"rs0",members:[{_id:0,host:"mongo:27017"}]})
+          }
+          quit(db.hello().isWritablePrimary ? 0 : 1)
+      interval: 10s
+      timeout: 8s
+      start_period: 15s
+      retries: 8
   planner:
     build: .
+    depends_on:
+      mongo:
+        condition: service_healthy
     environment:
+      MONGODB_URI: mongodb://mongo:27017/edmo?replicaSet=rs0
       MARKETING_PASSWORD: ${MARKETING_PASSWORD:?Run npm run setup first}
       ADVISOR_PASSWORD: ${ADVISOR_PASSWORD:?Run npm run setup first}
     ports:
       - "127.0.0.1:3100:3000"
-    volumes:
-      - planner_data:/data
 volumes:
-  planner_data:
+  mongo_data:

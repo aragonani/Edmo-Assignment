@@ -102,20 +102,22 @@ Source: assignment p. 1, items 3-5, and p. 2, server enforcement. Versioning and
 
 ## 04 Architecture and data model
 
-**Proposed stack.** Use a React client built with Vite, an Express API on Node.js 24 and SQLite on a persistent disk. One Node service serves the built client and API from the same origin. This keeps local setup short and gives every write a single place to enforce the rules.
+**Current stack.** Use a React client built with Vite, an Express API on Node.js 24 and a MongoDB replica set. One Node service serves the built client and API from the same origin. The local migration replaces the original SQLite storage choice while preserving the workflow and HTTP contract.
 
 ### Architecture sketch
 
 ```text
-React screens  ->  Express routes  ->  Planner service  ->  SQLite
-                   Session + role     Rules + audit       Durable disk
+React screens  ->  Express routes  ->  Planner service  ->  MongoDB
+                   Session + role     Rules + audit       Transactions
                                       TextGenerator
                                       Offline templates
 ```
 
 **Generation contract.** `generate(brief, key, variant)` returns editable content for one ad, page or form. The required template provider works offline without credentials. Regeneration selects a different variant. A future LLM adapter would implement the same interface, read its key from the server environment and pass through the same checks. Never commit keys.
 
-### Proposed stored records
+### Stored records
+
+Each plan document embeds its current brief, options, assets and optional launch receipt. Earlier snapshots live in `revisions`. Each plan update and its ordered `audit_events` entries commit together. A numeric counter preserves existing plan URLs. The server checks session expiry on every request and a TTL index removes expired sessions.
 
 | Record | Essential fields and relationships |
 | --- | --- |
@@ -128,7 +130,7 @@ React screens  ->  Express routes  ->  Planner service  ->  SQLite
 
 **State changes.** A draft becomes approved only after a Marketing action. Store selected channels and their budgets with the approved revision. Derive readiness from the expected assets. After confirmation the plan becomes launched and its receipt is read-only.
 
-> **First deployment check.** Run one service instance with a mounted persistent volume. Write a fictional plan, reload, restart and read it again. If a durable disk is unavailable, use hosted PostgreSQL before building more screens.
+> **Persistence check.** Use a persistent MongoDB volume locally and a managed replica set for the hosted demo. Write a fictional plan, reload, restart and read it again. Verify the receipt and audit trail as well as the plan.
 
 Source: assignment pp. 1-2, technical requirements. The assignment allows any modern stack, a database or file store and any deployment platform.
 

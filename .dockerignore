@@ -6,3 +6,4 @@
 !src/**
 !server/
 !server/**
+server/migrations/

@@ -18,15 +18,17 @@ export function installSessions(app, db, { marketingPassword, advisorPassword, s
   ]);
   const cookie = secure ? '__Host-edmo' : 'edmo';
   const options = { httpOnly: true, secure, sameSite: 'strict', path: '/' };
-  const revoke = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
-  const resolve = db.prepare(`SELECT u.id, u.email, u.role FROM sessions s JOIN users u
-    ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?`);
+  const sessions = db.collection('sessions');
+  const userFor = filter => db.collection('users').findOne(filter, {
+    projection: { _id: 0, id: '$_id', email: 1, role: 1 },
+  });
 
-  app.use((req, _res, next) => {
+  app.use(async (req, _res, next) => {
     const token = parse(req.headers.cookie ?? '')[cookie];
     if (token) {
       req.sessionHash = digest(token).toString('hex');
-      req.actor = resolve.get(req.sessionHash, Date.now());
+      const active = await sessions.findOne({ _id: req.sessionHash, expiresAt: { $gt: new Date() } });
+      if (active) req.actor = await userFor({ _id: active.userId });
     }
     next();
   });
@@ -34,24 +36,24 @@ export function installSessions(app, db, { marketingPassword, advisorPassword, s
   app.post('/api/session', rateLimit({
     windowMs: 60_000, limit: 20, skipSuccessfulRequests: true,
     message: { error: 'Too many attempts. Try again in one minute.' },
-  }), (req, res) => {
+  }), async (req, res) => {
     const { email, password } = req.body ?? {};
     const expected = credentials.get(email);
     if (!expected || typeof password !== 'string' || !timingSafeEqual(expected, digest(password))) {
       return res.status(401).json({ error: 'Check the account and password, then try again.' });
     }
-    const user = db.prepare('SELECT id, email, role FROM users WHERE email = ?').get(email);
+    const user = await userFor({ email });
     const token = randomBytes(32).toString('base64url');
-    transaction(db, () => {
-      if (req.sessionHash) revoke.run(req.sessionHash);
-      db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-      db.prepare('INSERT INTO sessions VALUES (?, ?, ?)')
-        .run(digest(token).toString('hex'), user.id, Date.now() + lifetime);
+    await transaction(db, async session => {
+      if (req.sessionHash) await sessions.deleteOne({ _id: req.sessionHash }, { session });
+      await sessions.insertOne({
+        _id: digest(token).toString('hex'), userId: user.id, expiresAt: new Date(Date.now() + lifetime),
+      }, { session });
     });
     res.cookie(cookie, token, { ...options, maxAge: lifetime }).json({ user });
   });
-  app.delete('/api/session', (req, res) => {
-    if (req.sessionHash) revoke.run(req.sessionHash);
+  app.delete('/api/session', async (req, res) => {
+    if (req.sessionHash) await sessions.deleteOne({ _id: req.sessionHash });
     res.clearCookie(cookie, options).sendStatus(204);
   });
 }

@@ -1,14 +1,9 @@
-import { expect, test } from '@playwright/test';
-import { start } from './start.js';
-import { randomUUID } from 'node:crypto';
+import { expect } from '@playwright/test';
+import { start, test } from './start.js';
 import { join } from 'node:path';
 
 for (const width of [1440, 390]) {
-  test('login, rename, restart, reload and block advisor at ' + width, async ({ page }, info) => {
-    const env = {
-      NODE_ENV: 'test', PORT: '0', DATABASE_PATH: info.outputPath('browser.sqlite'),
-      MARKETING_PASSWORD: randomUUID(), ADVISOR_PASSWORD: randomUUID(),
-    };
+  test('login, rename, restart, reload and block advisor at ' + width, async ({ page, env }, info) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const screenshot = async name => {

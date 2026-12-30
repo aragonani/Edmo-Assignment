@@ -3,9 +3,10 @@ import { briefErrors, budgetError, textFields, validBudget } from '../src/planne
 import { recommend } from '../src/planner/recommendations.js';
 
 export class InvalidInput extends Error {
-  constructor(message, fields = {}) {
+  constructor(message, fields = {}, issues) {
     super(message);
     this.fields = fields;
+    this.issues = issues;
   }
 }
 
