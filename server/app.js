@@ -17,8 +17,8 @@ export function createApp(db, config) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.get('/healthz', (_req, res) => {
-    db.prepare('SELECT 1 FROM users LIMIT 1').get();
+  app.get('/healthz', async (_req, res) => {
+    await db.command({ ping: 1 });
     res.json({ ok: true });
   });
   function checkOrigin(req, res, next) {

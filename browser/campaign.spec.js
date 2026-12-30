@@ -1,12 +1,7 @@
-import { expect, test } from '@playwright/test';
-import { randomUUID } from 'node:crypto';
-import { start } from './start.js';
+import { expect } from '@playwright/test';
+import { start, test } from './start.js';
 
 const labels = ['Google Search', 'Meta', 'LinkedIn', 'Retargeting'];
-const testEnv = info => ({
-  NODE_ENV: 'test', PORT: '0', DATABASE_PATH: info.outputPath('campaign.sqlite'),
-  MARKETING_PASSWORD: randomUUID(), ADVISOR_PASSWORD: randomUUID(),
-});
 
 async function signIn(page, origin, env) {
   await page.goto(origin);
@@ -22,8 +17,7 @@ async function checkForecast(page, registrations, spend, remaining) {
 }
 
 for (const width of [1440, 390]) {
-  test('I5/I6: confirm once, reopen the receipt and inspect activity at ' + width, async ({ page }, info) => {
-    const env = testEnv(info);
+  test('I5/I6: confirm once, reopen the receipt and inspect activity at ' + width, async ({ page, env }, info) => {
     let server = await start(env);
     const origin = server.origin;
     const api = origin + '/api/plans/1';
@@ -135,8 +129,7 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390]) {
-  test('I2: complete webinar, compare forecasts and recover saved choices at ' + width, async ({ page }, info) => {
-    const env = testEnv(info);
+  test('I2: complete webinar, compare forecasts and recover saved choices at ' + width, async ({ page, env }, info) => {
     let server = await start(env);
     const origin = server.origin;
     const errors = [];
@@ -244,8 +237,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-test('a sample brief supports clock errors, delayed saves, retries and stale edits', async ({ page }, info) => {
-  const env = testEnv(info);
+test('a sample brief supports clock errors, delayed saves, retries and stale edits', async ({ page, env }, info) => {
   const server = await start(env);
   try {
     await signIn(page, server.origin, env);
@@ -295,9 +287,8 @@ test('a sample brief supports clock errors, delayed saves, retries and stale edi
 });
 
 for (const width of [1440, 390]) {
-  test('I4: review, correct, regenerate and approve assets at ' + width, async ({ page }, info) => {
+  test('I4: review, correct, regenerate and approve assets at ' + width, async ({ page, env }, info) => {
     test.setTimeout(90000);
-    const env = testEnv(info);
     let server = await start(env);
     const origin = server.origin;
     const article = name => page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });

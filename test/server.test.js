@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { migrate } from '../scripts/migrate-sqlite.js';
 import { once } from 'node:events';
-import { openDatabase } from '../server/database.js';
+import { localUri, openDatabase } from '../server/database.js';
 import { createApp } from '../server/app.js';
 import { templates } from '../src/planner/templates.js';
 import { checkContent } from '../src/planner/review.js';
@@ -13,17 +15,28 @@ import { checkContent } from '../src/planner/review.js';
 const config = { marketingPassword: randomUUID(), advisorPassword: randomUUID(), secure: false };
 const credentials = role => ({ email: role + '@example.edu', password: config[role + 'Password'] });
 
-async function fixture(t, path = ':memory:', secure = false) {
-  const db = openDatabase(path);
+const testDatabase = () => 'edmo_test_' + randomUUID();
+
+async function rejectWrites(db, collection = 'audit_events') {
+  await db.command({ collMod: collection, validator: { _id: { $exists: false } } });
+}
+
+async function fixture(t, name = testDatabase(), secure = false) {
+  const db = await openDatabase(localUri(name));
   const server = createApp(db, { ...config, secure }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   async function close() {
     if (!server.listening) return;
     await new Promise(resolve => server.close(resolve));
-    db.close();
+    await db.client.close();
   }
-  t.after(close);
+  t.after(async () => {
+    if (server.listening) {
+      try { await db.dropDatabase(); }
+      finally { await close(); }
+    }
+  });
   async function send(method, url, cookie = '', data, headers = {}) {
     return fetch(origin + '/api/' + url, {
       method, headers: { cookie, 'content-type': 'application/json', 'x-edmo-client': 'planner', ...headers },
@@ -53,14 +66,13 @@ test('I1: every planner operation denies anonymous and advisor access before rea
       assert.deepEqual(Object.keys(await res.json()), ['error']);
     }
   }
-  assert.equal(db.prepare('SELECT count(*) AS n FROM plans').get().n, 0);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM audit_events').get().n, 0);
+  assert.equal(await db.collection('plans').countDocuments(), 0);
+  assert.equal(await db.collection('audit_events').countDocuments(), 0);
 });
 
-test('I2: reopen SQLite and recover the exact draft revision, session and audit trail', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'edmo-test-'));
-  const path = join(dir, 'saved.sqlite');
-  const first = await fixture(t, path);
+test('I2: reopen MongoDB and recover the exact draft revision, session and audit trail', async t => {
+  const name = testDatabase();
+  const first = await fixture(t, name);
   const actor = await first.login('marketing');
   const created = await first.send('POST', 'plans', actor,
     { title: ' Webinar ', status: 'approved', revision: 7, owner_id: 2 });
@@ -74,14 +86,13 @@ test('I2: reopen SQLite and recover the exact draft revision, session and audit 
   assert.equal(expected.revision, 2);
   assert.equal(expected.title, 'Online MBA webinar');
   await first.close();
-  const { send, db } = await fixture(t, path);
-  t.after(() => rmSync(dir, { recursive: true }));
+  const { send, db } = await fixture(t, name);
   assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), expected);
   assert.deepEqual(await (await send('GET', 'plans', actor)).json(), [expected]);
   const events = await (await send('GET', 'plans/1/audit', actor)).json();
   assert.deepEqual(events.map(e => e.action), ['plan.created', 'plan.renamed']);
   assert.ok(events.every(e => e.actor === 'marketing@example.edu' && Date.parse(e.time)));
-  assert.equal(db.prepare('SELECT count(*) AS n FROM users').get().n, 2);
+  assert.equal(await db.collection('users').countDocuments(), 2);
 });
 
 test('invalid and stale writes do not modify the draft or add audit records', async t => {
@@ -101,7 +112,7 @@ test('an audit insertion error rolls back the entire change', async t => {
   const logError = t.mock.method(console, 'error', () => {});
   const { login, send, db } = await fixture(t);
   const actor = await login('marketing');
-  db.exec("CREATE TRIGGER fail BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'test'); END;");
+  await rejectWrites(db);
   assert.equal((await send('POST', 'plans', actor, { title: 'No partial write' })).status, 500);
   assert.equal(logError.mock.callCount(), 1);
   assert.deepEqual(await (await send('GET', 'plans', actor)).json(), []);
@@ -114,7 +125,7 @@ test('passwords cannot cross roles and invalid sessions cannot read drafts', asy
   assert.equal(refused.headers.get('set-cookie'), null);
   const cookie = await login('marketing');
   assert.equal((await send('GET', 'plans', cookie + 'tamper')).status, 401);
-  db.exec('UPDATE sessions SET expires_at = 0');
+  await db.collection('sessions').updateMany({}, { $set: { expiresAt: new Date(0) } });
   assert.equal((await send('GET', 'plans', cookie)).status, 401);
 });
 
@@ -131,7 +142,7 @@ test('sign-in rotates the session and logout revokes it on the server', async t 
 });
 
 test('production issues a secure opaque cookie and refuses cross-site writes', async t => {
-  const { send } = await fixture(t, ':memory:', true);
+  const { send } = await fixture(t, undefined, true);
   const res = await send('POST', 'session', '', credentials('marketing'));
   const cookie = res.headers.get('set-cookie');
   assert.match(cookie, /^__Host-edmo=/);
@@ -154,9 +165,8 @@ const webinar = {
 };
 
 test('I2: full brief, budget, targeting and choices survive a database restart', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'edmo-brief-'));
-  const path = join(dir, 'campaigns.sqlite');
-  const first = await fixture(t, path);
+  const name = testDatabase();
+  const first = await fixture(t, name);
   const actor = await first.login('marketing');
   const created = await first.send('POST', 'plans', actor, { brief: { ...webinar, title: '  ' + webinar.title + '  ' } });
   assert.equal(created.status, 201);
@@ -182,8 +192,7 @@ test('I2: full brief, budget, targeting and choices survive a database restart',
     channels: ['google', 'meta', 'linkedin'], spendCents: 350000, registrations: 100, remainingCents: 50000, gap: 0,
   });
   await first.close();
-  const { send } = await fixture(t, path);
-  t.after(() => rmSync(dir, { recursive: true }));
+  const { send } = await fixture(t, name);
   assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), edited);
   const audit = await (await send('GET', 'plans/1/audit', actor)).json();
   assert.deepEqual(audit.map(row => [row.action, row.target, row.revision]), [
@@ -208,7 +217,7 @@ test('server returns field errors for malformed briefs, invalid amounts and cloc
     assert.equal(result.status, 422);
     assert.match((await result.json()).fields.time, /clock change/);
   }
-  assert.equal(db.prepare('SELECT count(*) AS n FROM plans').get().n, 0);
+  assert.equal(await db.collection('plans').countDocuments(), 0);
 });
 
 test('legacy drafts upgrade in place, retain selections and refresh audience and reasons', async t => {
@@ -273,17 +282,16 @@ test('a rejected budget audit write rolls back the snapshot and the plan revisio
   t.mock.method(console, 'error', () => {});
   const actor = await login('marketing');
   const saved = await (await send('POST', 'plans', actor, { brief: webinar })).json();
-  db.exec("CREATE TRIGGER failure BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT,'test'); END;");
+  await rejectWrites(db);
   const update = await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'meta', budgetCents: 500 }] });
   assert.equal(update.status, 500);
   assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), saved);
-  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM plan_options').get().count, 4);
+  assert.equal(await db.collection('revisions').countDocuments(), 0);
 });
 
 test('I3: approval requires a current selection and creates one asset per channel plus shared drafts', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'edmo-approval-'));
-  const path = join(dir, 'planner.sqlite');
-  const first = await fixture(t, path);
+  const name = testDatabase();
+  const first = await fixture(t, name);
   const actor = await first.login('marketing');
   const advisor = await first.login('advisor');
   await first.send('POST', 'plans', actor, { brief: webinar });
@@ -311,8 +319,7 @@ test('I3: approval requires a current selection and creates one asset per channe
   assert.equal(audit.filter(row => row.action === 'plan.approved').length, 1);
   assert.equal(audit.at(-1).actor, 'marketing@example.edu');
   await first.close();
-  const second = await fixture(t, path);
-  t.after(() => rmSync(dir, { recursive: true }));
+  const second = await fixture(t, name);
   assert.deepEqual(await (await second.send('GET', 'plans/1', actor)).json(), approved);
   assert.deepEqual(await (await second.send('GET', 'plans/1/assets', actor)).json(), approved.assets);
   const changed = await (await second.send('PATCH', 'plans/1', actor,
@@ -323,7 +330,7 @@ test('I3: approval requires a current selection and creates one asset per channe
   assert.equal((await second.send('GET', 'plans/1/assets', actor)).status, 409);
   const again = await (await second.send('POST', 'plans/1/approve', actor, { revision: 3 })).json();
   assert.equal(again.assets.length, 5);
-  assert.equal(second.db.prepare('SELECT count(*) AS n FROM assets').get().n, 10);
+  assert.equal((await second.db.collection('revisions').findOne({ revision: 2 })).assets.length, 5);
 });
 
 test('approval and all generated assets roll back if the audit write fails', async t => {
@@ -332,12 +339,12 @@ test('approval and all generated assets roll back if the audit write fails', asy
   const actor = await login('marketing');
   await send('POST', 'plans', actor, { brief: webinar });
   await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
-  db.exec("CREATE TRIGGER fail_approval BEFORE INSERT ON audit_events WHEN NEW.action = 'plan.approved' BEGIN SELECT RAISE(ABORT,'test'); END;");
+  await rejectWrites(db);
   assert.equal((await send('POST', 'plans/1/approve', actor, { revision: 2 })).status, 500);
   const plan = await (await send('GET', 'plans/1', actor)).json();
   assert.equal(plan.status, 'draft');
   assert.deepEqual(plan.assets, []);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 0);
+  assert.equal(await db.collection('plans').countDocuments({ 'assets.0': { $exists: true } }), 0);
 });
 
 test('a concurrent edit prevents approval of stale generated content', async t => {
@@ -361,7 +368,7 @@ test('a concurrent edit prevents approval of stale generated content', async t =
   assert.equal(edit.status, 200);
   release();
   assert.equal((await approval).status, 409);
-  assert.equal(db.prepare('SELECT count(*) AS n FROM assets').get().n, 0);
+  assert.equal(await db.collection('plans').countDocuments({ 'assets.0': { $exists: true } }), 0);
   const plan = await (await send('GET', 'plans/1', actor)).json();
   assert.equal(plan.status, 'draft');
   assert.equal(plan.title, 'Changed event');
@@ -454,7 +461,7 @@ test('asset updates and approval roll back when their audit record fails', async
   await send('POST', 'plans', actor, { brief: webinar });
   await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
   const initial = await (await send('POST', 'plans/1/approve', actor, { revision: 2 })).json();
-  db.exec("CREATE TRIGGER fail_asset BEFORE INSERT ON audit_events WHEN NEW.action LIKE 'asset.%' BEGIN SELECT RAISE(ABORT,'test'); END;");
+  await rejectWrites(db);
   const content = { headline: 'Revised', description: 'Learn more' };
   assert.equal((await send('PATCH', 'plans/1/assets/google', actor, { revision: 2, version: 1, content })).status, 500);
   assert.equal((await send('POST', 'plans/1/assets/google/regenerate', actor, { revision: 2, version: 1 })).status, 500);
@@ -489,8 +496,8 @@ test('a concurrent edit wins over an in-flight regeneration', async t => {
   assert.deepEqual(saved.assets[0].content, content);
 });
 
-async function launchFixture(t, path) {
-  const app = await fixture(t, path);
+async function launchFixture(t, name) {
+  const app = await fixture(t, name);
   const actor = await app.login('marketing');
   const call = (method, suffix, data) => app.send(method, 'plans/1' + suffix, actor, data);
   const launch = body => call('POST', '/launch', body);
@@ -537,34 +544,34 @@ test('I5: confirmation must match the current plan and every reviewed version, e
 test('I5: server rechecks stored copy, consent and the exact asset set despite approval flags', async t => {
   const { db, history, launch, body } = await launchFixture(t);
   const before = await history();
-  const write = db.prepare('UPDATE assets SET content = ? WHERE key = ?');
+  const plans = db.collection('plans');
+  const write = (key, content) => plans.updateOne({ _id: 1, 'assets.key': key }, { $set: { 'assets.$.content': content } });
   for (const [key, change, message] of [
     ['google', ad => { ad.headline = 'a'.repeat(31); }, /30 characters/],
     ['landing', page => { page.body = 'Admission is guaranteed.'; }, /promises/],
     ['form', form => { form.fields.pop(); }, /consent/],
     ['form', form => { form.fields = form.fields.slice(2); }, /Invalid asset/],
   ]) {
-    const { content } = db.prepare('SELECT content FROM assets WHERE key = ?').get(key);
-    const altered = JSON.parse(content);
+    const { content } = (await plans.findOne({ _id: 1 })).assets.find(asset => asset.key === key);
+    const altered = structuredClone(content);
     change(altered);
-    write.run(JSON.stringify(altered), key);
+    await write(key, altered);
     const res = await launch(body);
     assert.equal(res.status, 409);
     assert.match((await res.json()).error, message);
-    write.run(content, key);
+    await write(key, content);
   }
-  db.exec("DELETE FROM assets WHERE key = 'form'");
+  await plans.updateOne({ _id: 1 }, { $pull: { assets: { key: 'form' } } });
   delete body.versions.form;
   assert.equal((await launch(body)).status, 409);
-  db.exec('DELETE FROM assets');
+  await plans.updateOne({ _id: 1 }, { $set: { assets: [] } });
   assert.equal((await launch({ ...body, versions: {} })).status, 409);
   assert.deepEqual(await history(), before);
 });
 
 test('I5: concurrent confirmations return one frozen receipt, locked after restart and protected by role', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'edmo-launch-'));
-  const path = join(dir, 'planner.sqlite');
-  const first = await launchFixture(t, path);
+  const name = testDatabase();
+  const first = await launchFixture(t, name);
   const { actor, history, launch, body } = first;
   const advisor = await first.login('advisor');
   assert.equal((await first.send('POST', 'plans/1/launch', advisor, body)).status, 403);
@@ -588,8 +595,7 @@ test('I5: concurrent confirmations return one frozen receipt, locked after resta
   assert.deepEqual(audit.at(-1), { actor: saved.receipt.actor, time: saved.receipt.time,
     action: 'plan.launched', target: 'plan', revision: 2, assetVersion: null });
   await first.close();
-  const { send, db } = await fixture(t, path);
-  t.after(() => rmSync(dir, { recursive: true }));
+  const { send, db } = await fixture(t, name);
   for (const [method, suffix] of [['PATCH', ''], ['POST', '/approve'], ['PATCH', '/assets/google'],
     ['POST', '/assets/google/regenerate'], ['POST', '/assets/google/approve']]) {
     assert.equal((await send(method, 'plans/1' + suffix, actor,
@@ -598,7 +604,7 @@ test('I5: concurrent confirmations return one frozen receipt, locked after resta
   for (const url of ['plans/1', 'plans/1/assets', 'plans/1/audit']) {
     assert.equal((await send('GET', url, advisor)).status, 403);
   }
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM launches').get().n, 1);
+  assert.equal(await db.collection('plans').countDocuments({ receipt: { $exists: true } }), 1);
   assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), saved);
   assert.deepEqual(await (await send('GET', 'plans/1/audit', actor)).json(), audit);
 });
@@ -608,15 +614,117 @@ test('I6: receipt and audit failures both roll back launch and allow a clean ret
   const errors = t.mock.method(console, 'error', () => {});
   const before = await history();
   const plan = await (await call('GET', '')).json();
-  for (const table of ['launches', 'audit_events']) {
-    db.exec(`CREATE TRIGGER fail_launch BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'test'); END;`);
+  for (const collection of ['plans', 'audit_events']) {
+    await rejectWrites(db, collection);
     assert.equal((await launch(body)).status, 500);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM launches').get().n, 0);
+    assert.equal(await db.collection('plans').countDocuments({ receipt: { $exists: true } }), 0);
     assert.deepEqual(await (await call('GET', '')).json(), plan);
     assert.deepEqual(await history(), before);
-    db.exec('DROP TRIGGER fail_launch');
+    await db.command({ collMod: collection, validator: {} });
   }
   assert.equal(errors.mock.callCount(), 2);
   assert.equal((await launch(body)).status, 200);
   assert.equal((await history()).length, before.length + 1);
+});
+
+test('concurrent creates and approvals retain unique IDs and every audit event', async t => {
+  const { send, login } = await fixture(t);
+  const actor = await login('marketing');
+  const created = await Promise.all([1, 2, 3].map(async () =>
+    (await send('POST', 'plans', actor, { brief: webinar })).json()));
+  assert.deepEqual(created.map(plan => plan.id).sort(), [1, 2, 3]);
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  await send('POST', 'plans/1/approve', actor, { revision: 2 });
+  const results = await Promise.all(['google', 'landing', 'form', 'google'].map(key =>
+    send('POST', 'plans/1/assets/' + key + '/approve', actor, { revision: 2, version: 1 })));
+  assert.ok(results.every(res => res.status === 200));
+  const plan = await (await send('GET', 'plans/1', actor)).json();
+  assert.ok(plan.assets.every(asset => asset.approvedVersion === 1));
+  const history = await (await send('GET', 'plans/1/audit', actor)).json();
+  assert.deepEqual(history.filter(e => e.action === 'asset.approved').map(e => e.target).sort(),
+    ['form', 'google', 'landing']);
+});
+
+async function sqliteSample(t, version) {
+  const dir = mkdtempSync(join(tmpdir(), 'edmo-legacy-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const path = join(dir, 'planner.sqlite');
+  const sql = new DatabaseSync(path);
+  try {
+    const folder = new URL('../server/migrations/', import.meta.url);
+    for (const file of readdirSync(folder).sort().slice(0, version)) {
+      sql.exec(readFileSync(new URL(file, folder), 'utf8'));
+    }
+    sql.exec(`PRAGMA user_version = ${version};
+      INSERT INTO plans VALUES (7, 1, 'MBA', 2, 'approved', '2026-12-20T10:00:00Z');
+      INSERT INTO audit_events VALUES (1,7,1,'plan.approved','plan',2,'2026-12-20T10:00:00Z',NULL);
+      INSERT INTO sessions VALUES ('expired',2,0);`);
+    sql.prepare('INSERT INTO sessions VALUES (?,1,?)')
+      .run(createHash('sha256').update('previous').digest('hex'), Date.now() + 3600000);
+    for (const revision of [1, 2]) {
+      sql.exec(`INSERT INTO plan_briefs VALUES (7,${revision},'MBA','Webinar','MBA',
+        '2027-01-14T23:00:00Z','America/New_York','Professionals',100,400000);
+        INSERT INTO plan_options VALUES (7,${revision},'google','Professionals','Search',4000,160000,1);`);
+    }
+    const content = {
+      google: { headline: 'MBA', description: 'Join us' },
+      landing: { title: 'MBA', body: 'Learn more', cta: 'Register' },
+      form: await templates.generate(webinar, 'form'),
+    };
+    for (const [key, value] of Object.entries(content)) {
+      sql.prepare("INSERT INTO assets VALUES (7,2,?,?,3,3,1,'2026-12-20T10:01:00Z')").run(key, JSON.stringify(value));
+      sql.prepare("INSERT INTO audit_events VALUES (NULL,7,1,'asset.approved',?,2,'2026-12-20T10:01:00Z',3)").run(key);
+    }
+    if (version === 5) {
+      sql.exec(`UPDATE plans SET status = 'launched';
+        INSERT INTO audit_events VALUES (NULL,7,1,'plan.launched','plan',2,'2026-12-20T10:02:00Z',NULL);`);
+      sql.prepare("INSERT INTO launches VALUES (7,2,1,'2026-12-20T10:02:00Z',?)").run(JSON.stringify({
+        channels: [{ id: 'google', label: 'Google Search', budgetCents: 160000 }],
+        spendCents: 160000, versions: { google: 3, landing: 3, form: 3 },
+      }));
+    }
+    return path;
+  } finally {
+    sql.close();
+  }
+}
+
+test('Phase 4 import preserves active sessions, revisions, approvals and ID allocation', async t => {
+  const { db, send } = await fixture(t);
+  const path = await sqliteSample(t, 4);
+  const original = readFileSync(path);
+  assert.deepEqual(await migrate(path, db), { users: 2, sessions: 1, plans: 1, revisions: 1, audit_events: 4 });
+  assert.deepEqual(readFileSync(path), original);
+  const actor = 'edmo=previous';
+  const plan = await (await send('GET', 'plans/7', actor)).json();
+  assert.equal(plan.brief.time, '18:00');
+  assert.equal(plan.totals.registrations, 40);
+  assert.equal(plan.assets[0].approvedVersion, 3);
+  const launched = await send('POST', 'plans/7/launch', actor,
+    { revision: 2, confirmed: true, versions: { google: 3, landing: 3, form: 3 } });
+  assert.equal(launched.status, 200);
+  const history = await (await send('GET', 'plans/7/audit', actor)).json();
+  assert.equal(history.at(-1).action, 'plan.launched');
+  assert.equal(history.length, 5);
+  assert.equal((await (await send('POST', 'plans', actor, { title: 'Next campaign' })).json()).id, 8);
+});
+
+test('Phase 5 import rolls back on failure, preserves frozen receipts and refuses duplicate imports', async t => {
+  const { db, send } = await fixture(t);
+  const path = await sqliteSample(t, 5);
+  await rejectWrites(db);
+  await assert.rejects(migrate(path, db), { code: 121 });
+  for (const name of ['plans', 'revisions', 'sessions', 'audit_events']) {
+    assert.equal(await db.collection(name).countDocuments(), 0);
+  }
+  await db.command({ collMod: 'audit_events', validator: {} });
+  await migrate(path, db);
+  await assert.rejects(migrate(path, db), /Target must be empty/);
+  const plan = await (await send('GET', 'plans/7', 'edmo=previous')).json();
+  assert.equal(plan.status, 'launched');
+  assert.equal(plan.receipt.actor, 'marketing@example.edu');
+  assert.equal(plan.receipt.time, '2026-12-20T10:02:00Z');
+  assert.equal(plan.receipt.spendCents, 160000);
+  assert.deepEqual(plan.receipt.versions, { google: 3, landing: 3, form: 3 });
+  assert.equal((await send('PATCH', 'plans/7', 'edmo=previous', { revision: 2, title: 'Changed' })).status, 409);
 });
