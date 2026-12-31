@@ -38,8 +38,53 @@ test('OpenRouter selects only the free router and maps all asset shapes', async 
     assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
     assert.equal(options.headers.Authorization, 'Bearer router-secret');
     assert.equal(body.model, 'openrouter/free');
+    assert.deepEqual(body.provider, { require_parameters: true });
     assert.equal(body.response_format.json_schema.strict, true);
     assert.ok(!('models' in body) && !('plugins' in body));
+  }
+});
+
+test('OpenRouter uses a longer bounded timeout and reports timeout without exposing provider data', async () => {
+  const original = AbortSignal.timeout;
+  const controller = new AbortController();
+  const durations = [];
+  AbortSignal.timeout = duration => { durations.push(duration); return controller.signal; };
+  try {
+    const generator = createGenerator({ TEXT_GENERATOR: 'openrouter', OPENROUTER_API_KEY: 'router-secret' },
+      async (_url, { signal }) => ({ ok: true, json: () => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('router-secret')));
+      }) }));
+    const pending = generator.generate(brief, 'google');
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await assert.rejects(pending, error => {
+      assert.deepEqual(error.details, { provider: 'openrouter', failure: 'timeout' });
+      assert.ok(!JSON.stringify(error).includes('router-secret'));
+      return true;
+    });
+    assert.deepEqual(durations, [120000]);
+  } finally {
+    AbortSignal.timeout = original;
+  }
+});
+
+test('OpenRouter reports sanitized status and errors returned inside HTTP 200 responses', async () => {
+  const cases = [
+    [{ ok: false, status: 429 }, { provider: 'openrouter', failure: 'http', status: 429 }],
+    [{ ok: true, json: async () => ({ error: { message: 'router-secret' } }) },
+      { provider: 'openrouter', failure: 'provider' }],
+    [{ ok: true, json: async () => ({ choices: [{ finish_reason: 'error', error: 'router-secret' }] }) },
+      { provider: 'openrouter', failure: 'provider' }],
+    [{ ok: true, json: async () => { throw new Error('router-secret'); } },
+      { provider: 'openrouter', failure: 'response' }],
+  ];
+  for (const [response, details] of cases) {
+    const generator = createGenerator({ TEXT_GENERATOR: 'openrouter', OPENROUTER_API_KEY: 'router-secret' }, async () => response);
+    await assert.rejects(generator.generate(brief, 'google'), error => {
+      assert.deepEqual(error.details, details);
+      assert.ok(!JSON.stringify(error).includes('router-secret'));
+      return true;
+    });
   }
 });
 

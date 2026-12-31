@@ -43,7 +43,11 @@ export function createApp(db, config) {
   });
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
-    if (error instanceof GenerationError) return res.status(503).json({ error: error.message });
+    if (error instanceof GenerationError) {
+      // Log only our fixed categories and numeric HTTP status, never prompts, responses or credentials.
+      if (error.details?.provider) console.error('Text generation failed', error.details);
+      return res.status(503).json({ error: error.message });
+    }
     const status = [400, 404, 413, 415].includes(error.status) ? error.status : 500;
     if (status === 500) console.error('Request failed', error.code ?? error.name);
     res.status(status).json({ error: status === 500 ? 'Unable to complete the request.' : 'Invalid request.' });
