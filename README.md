@@ -2,7 +2,26 @@
 
 Connected University’s fictional marketing workspace. Marketing users can create a brief, compare campaign recommendations, approve a plan and its assets, then confirm a simulated launch. The receipt and activity history persist in MongoDB. Admissions advisors see an access-denied screen.
 
+[Live demo](https://edmo-campaign-planner-ku79.onrender.com/) · [GitHub repository](https://github.com/aragonani/Edmo-Assignment) · [Service health](https://edmo-campaign-planner-ku79.onrender.com/healthz)
+
 [Technical requirements](docs/technical-requirements.md) · [48-hour schedule](docs/48-hour-plan.md) · [Original planning PDF](output/pdf/EDMO-360-Requirements-and-48-Hour-Plan.pdf)
+
+## Reviewer walkthrough
+
+Use the demo passwords shared privately with the submission. The free Render service may take about a minute to wake after 15 minutes without traffic. [Render free-tier limits](https://render.com/docs/free)
+
+| Sign-in choice | Fictional email | Server variable |
+| --- | --- | --- |
+| Marketing | `marketing@example.edu` | `MARKETING_PASSWORD` |
+| Admissions advisor | `advisor@example.edu` | `ADVISOR_PASSWORD` |
+
+1. Sign in as Marketing. Select **New campaign**, **Use sample brief** and **Get recommendations**. The Online MBA webinar has a goal of 100 registrations and a $4,000 budget.
+2. Select Google Search, Meta and LinkedIn. The forecast shows 96 of 100 registrations for $3,400. Raise Meta to $1,100 to reach 100 registrations at $3,500 with $500 left.
+3. Wait for **All changes saved**, then select **Approve plan & generate drafts**. Expect three ads, one landing page and one registration form.
+4. Save a 31-character Google headline and try to approve it. Shorten the headline, add an admission guarantee to the description and try again. Then remove the promise. Remove the email consent checkbox from the registration form and verify its approval is blocked. Restore consent and approve all five drafts.
+5. Regenerate the Google ad and check that **Review launch** is disabled. Approve the new version, open launch review and choose **Cancel**. Reopen the review and choose **Confirm launch**. The launch is simulated.
+6. Refresh or choose **View receipt** under **All campaigns**. Check the $3,500 planned spend, asset versions and **Activity history**.
+7. Sign out and sign in as Admissions advisor. Open the direct campaign URL and its `/api/plans/{id}/audit` endpoint. Expect **Access denied** on the page and **Marketing access required** from the API.
 
 ## Run locally
 
@@ -16,23 +35,7 @@ npm run build
 npm start
 ```
 
-Open [the local app](http://127.0.0.1:3000). The setup command creates a local `.env` with independent random passwords and preserves any existing file. Open it locally to find the password for your chosen demo account. Keep this file out of Git. Both passwords must be distinct and at least 12 characters long.
-
-| Sign-in choice | Fictional email | Password variable |
-| --- | --- | --- |
-| Marketing | marketing@example.edu | `MARKETING_PASSWORD` |
-| Admissions advisor | advisor@example.edu | `ADVISOR_PASSWORD` |
-
-1. Choose Marketing, enter its password, select **New campaign** and complete the brief. **Use sample brief** fills a fictional Online MBA webinar.
-2. Select Google Search, Meta and LinkedIn. The forecast shows 96 of 100 registrations for $3,400. Raise Meta to $1,100 and it shows 100 registrations for $3,500, with $500 left.
-3. Wait for **All changes saved**, then select **Approve plan & generate drafts**. Three selected channels create three ads, one landing page and one registration form. Refresh to recover the approved revision and its drafts.
-4. Edit each draft and review its checks. An invalid draft can be saved, but approval requires valid content. The form's email consent checkbox can be removed or restored during editing.
-5. Approve each asset. Editing or regenerating an approved asset clears its approval. Use **Edit plan** to change the brief or channel choices, then approve the new plan revision and review its new drafts.
-6. Select **Review launch**. Check the three channel budgets, $3,500 total and all five asset versions. **Cancel** or Escape leaves the campaign unchanged. Reopen the review and choose **Confirm launch** to lock the campaign. This simulation publishes no ads and spends no money.
-7. Refresh or choose **View receipt** from **All campaigns**. Open **Activity history** to review who changed or approved each item, when they acted and which versions went live.
-8. Sign out and choose Admissions advisor using the other password. The planner stays hidden. Opening `/planner` or `/api/plans` directly returns 403. An unsigned API request returns 401.
-
-An existing title-only draft remains available under **Saved campaigns**. Choose **Complete brief** to add the missing event details. The app saves channel choices and valid budgets automatically. A brief edit preserves selected channels and custom budgets. When budgets still match the suggested split, changing the paid budget updates the split. Forecasts warn about overspending and shortfalls without blocking a save. The channel costs are illustrative planning assumptions.
+Open [the local app](http://127.0.0.1:3000) and use the generated passwords in the local `.env` to run the same walkthrough. The setup command preserves an existing file. Each entry must use `NAME=value` syntax. The passwords must be distinct and at least 12 characters long. Keep `.env` out of Git. Fresh setups use the local MongoDB replica set and require no Atlas account or AI provider key.
 
 Use `npm run build` after changing the React client. Server changes require a restart. The host process only listens on loopback during local development.
 
@@ -101,7 +104,7 @@ Send JSON bodies and the `X-Edmo-Client: planner` header for mutations. Planner 
 
 ## Local deployment rehearsal
 
-The [Dockerfile](Dockerfile) builds the client and starts one non-root Node process. [Compose](compose.yaml) binds [localhost port 3100](http://localhost:3100) and uses a separate named volume. It does not share the native server’s database. Use the same Compose project name to preserve the volume.
+The [Dockerfile](Dockerfile) builds the client and starts one non-root Node process. [Compose](compose.yaml) binds [localhost port 3100](http://localhost:3100). The container and native app use separate databases on the same local MongoDB replica set. Use the same Compose project name to preserve its volume.
 
 With Docker Desktop running, complete the dependency and password setup above and run the following from the project root.
 
@@ -114,14 +117,16 @@ node --env-file=.env scripts/check-container.js
 
 The first check creates one fictional webinar if absent. The second checks recovery without inserting anything. Compare the returned ID and update time. Both checks use Chrome to verify Marketing access and advisor denial. Stop the service without deleting the volume with `docker compose -p edmo-phase1-local stop`. Start it again with `docker compose -p edmo-phase1-local start`.
 
-### Later hosted deployment
+### Hosted deployment
 
-The current build runs locally. For a future Render deployment, configure a separate managed MongoDB replica set via the server secret `MONGODB_URI` and supply both demo passwords. Never expose the local Compose database. Repeat both role checks and verify receipt recovery after a hosted restart before sharing a demo link. Never push keys, credentials or SQLite files.
+The public demo runs the repository Dockerfile on Render with a separate MongoDB Atlas database. Configure `MONGODB_URI`, `MARKETING_PASSWORD` and `ADVISOR_PASSWORD` in the Render service and use `/healthz` as the health check. The hosted rehearsal covered the Marketing walkthrough, advisor access denials, a narrow receipt layout and recovery of the receipt and audit history after a Render restart.
 
-## Remaining scope
+## Decisions and next steps
 
-Generated text may require correction before approval, particularly for long program names. The offline promise matcher uses phrase rules, so it can miss paraphrases or flag harmless wording. Human review remains important. An LLM adapter and chat are optional. All data must be fictional and all launches simulated.
+- Registration estimates divide each selected channel’s budget by its assumed cost per registration and round down per channel. These estimates use illustrative rates. Measured conversion data would make them more useful for real planning.
+- The offline generator uses editable templates. This keeps the demo reproducible and independent of an AI key. Generated text can require edits, and phrase checks can miss paraphrases or flag harmless wording. Human review remains part of approval. A future LLM adapter would use the same generation interface and approval checks.
+- The prototype uses two shared demo identities and simulated launches. A production version would add individual accounts and campaign ownership before connecting to external ad platforms.
 
 ## AI assistance
 
-OpenAI Codex reviewed the assignment and drafted the technical plan, project files, offline rule examples, local app, MongoDB migration and tests. It ran the build, server tests, browser flows and local container checks. The application has no runtime AI dependency.
+OpenAI Codex helped draft the plan, implement the app and MongoDB migration, and write and run automated tests. The author deployed the app and restarted the Render service. Codex exercised the hosted Marketing and advisor flows and compared the saved receipt and activity history after restart. Runtime copy generation uses local templates.

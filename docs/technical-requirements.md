@@ -167,9 +167,9 @@ Source: assignment p. 1, items 4-6, and p. 2, server enforcement. Routes, respon
 
 ## 06 Verification plan
 
-**Minimum requirement.** At least eight meaningful tests must cover checks, approval gates and role access. The local starter has 17 unit tests. They exercise rules with in-memory inputs. HTTP enforcement, durable writes and the browser flow still require integration tests.
+**Minimum requirement.** At least eight meaningful tests must cover checks, approval gates and role access. The project has 20 unit tests, 29 HTTP and database integration tests, and nine browser tests. Run them together with `npm run verify`.
 
-### What the starter covers
+### What the original starter covered
 
 | Test group | Cases | Expected evidence |
 | --- | --- | --- |
@@ -179,7 +179,7 @@ Source: assignment p. 1, items 4-6, and p. 2, server enforcement. Routes, respon
 | Launch | 4 | Reject missing or duplicate keys, stale approvals, invalid content, absent confirmation and an already launched plan. |
 | Role guard | 1 | Accept a Marketing actor. Deny an advisor and a missing actor. |
 
-### Tests to add with the application
+### Application verification cases
 
 | ID | Exercise the real boundary | Passing result |
 | --- | --- | --- |
