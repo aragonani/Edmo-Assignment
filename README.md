@@ -12,8 +12,8 @@ Use the demo passwords shared privately with the submission. The free Render ser
 
 | Sign-in choice | Fictional email | Server variable |
 | --- | --- | --- |
-| Marketing | `marketing@example.edu` | `MARKETING_PASSWORD` |
-| Admissions advisor | `advisor@example.edu` | `ADVISOR_PASSWORD` |
+| Marketing | `marketing@example.edu` | `IUG0GR40xKvK3dprouCg` |
+| Admissions advisor | `advisor@example.edu` | `qhRmQLQlnHsyPXjiYxxG` |
 
 1. Sign in as Marketing. Select **New campaign**, **Use sample brief** and **Get recommendations**. The Online MBA webinar has a goal of 100 registrations and a $4,000 budget.
 2. Select Google Search, Meta and LinkedIn. The forecast shows 96 of 100 registrations for $3,400. Raise Meta to $1,100 to reach 100 registrations at $3,500 with $500 left.
