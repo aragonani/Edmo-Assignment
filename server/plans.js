@@ -48,7 +48,7 @@ function validShape(key, content) {
       typeof field.id === 'string' && Object.hasOwn(expected, field.id) && field.type === expected[field.id] && text(field.label));
 }
 
-export function plansRouter(db) {
+export function plansRouter(db, generator = templates) {
   const router = Router();
   const plans = db.collection('plans');
   const audit = db.collection('audit_events');
@@ -85,14 +85,15 @@ export function plansRouter(db) {
   });
 
   // Each retry reads a fresh snapshot and rechecks the submitted revision before writing.
-  function change(apply) {
+  function change(apply, prepare) {
     return async (req, res) => {
+      const prepared = prepare ? await prepare(req, await read(req.planId)) : undefined;
       const saved = await transaction(db, async session => {
         const { planId, actor } = req;
         const plan = planId ? await read(planId, session) : { ownerId: actor.id, revision: 0, eventCount: 0 };
         const previous = { ...plan };
         const time = new Date().toISOString();
-        const events = await apply(req, plan, time);
+        const events = await apply(req, plan, time, prepared);
         if (!events.length) return detail(plan);
         if (!planId) {
           const counter = await db.collection('counters').findOneAndUpdate({ _id: 'plans' },
@@ -135,49 +136,67 @@ export function plansRouter(db) {
   router.post('/', save);
   router.patch('/:id', save);
 
-  router.post('/:id/approve', change(async (req, plan) => {
+  function checkPlanApproval(req, plan) {
     if (!Number.isSafeInteger(req.body?.revision)) throw new InvalidInput('Revision required.');
     if (plan.status !== 'draft' || plan.revision !== req.body.revision) {
       throw new Conflict('This plan changed or was already approved. Reload to continue.');
     }
     const current = detail(plan);
     if (!current.selectedCount) throw new InvalidInput('Complete the brief and select at least one channel.');
-    const brief = generationBrief(plan.brief);
-    plan.assets = await Promise.all(requiredKeys(current.totals.channels).map(async key => ({
-      key, planRevision: plan.revision, content: await templates.generate(brief, key),
-      version: 1, approvedVersion: null, approvedBy: null, approvedAt: null,
-    })));
+    return requiredKeys(current.totals.channels);
+  }
+  router.post('/:id/approve', change((req, plan, _time, assets) => {
+    checkPlanApproval(req, plan);
+    plan.assets = assets;
     plan.status = 'approved';
     return [['plan.approved', 'plan']];
+  }, async (req, plan) => {
+    const keys = checkPlanApproval(req, plan);
+    const brief = generationBrief(plan.brief);
+    return Promise.all(keys.map(async key => {
+      const content = await generator.generate(brief, key);
+      if (!validShape(key, content)) throw new Error('Invalid generated asset.');
+      return { key, planRevision: plan.revision, content,
+        version: 1, approvedVersion: null, approvedBy: null, approvedAt: null };
+    }));
   }));
 
+  function currentAsset(req, plan) {
+    const { revision, version } = req.body ?? {};
+    if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(version)) {
+      throw new InvalidInput('Plan revision and asset version are required.');
+    }
+    if (plan.status !== 'approved' || plan.revision !== revision) {
+      throw new Conflict('The plan changed. Reload to continue.');
+    }
+    const key = req.params.key;
+    const asset = plan.assets.find(item => item.key === key && item.planRevision === revision);
+    if (!asset || !requiredKeys(detail(plan).totals.channels).includes(key)) {
+      throw new NotFound('Asset not found in this plan.');
+    }
+    if (asset.version !== version) throw new Conflict('This asset changed. Reload to continue.');
+    return asset;
+  }
+
   function assetChange(action) {
-    return change(async (req, plan, time) => {
-      const { revision, version, content } = req.body ?? {};
-      if (!Number.isSafeInteger(revision) || !Number.isSafeInteger(version)) {
-        throw new InvalidInput('Plan revision and asset version are required.');
-      }
-      if (plan.status !== 'approved' || plan.revision !== revision) {
-        throw new Conflict('The plan changed. Reload to continue.');
-      }
+    return change((req, plan, time, generated) => {
+      const asset = currentAsset(req, plan);
+      const { version, content } = req.body;
       const key = req.params.key;
-      const asset = plan.assets.find(item => item.key === key && item.planRevision === revision);
-      if (!asset || !requiredKeys(detail(plan).totals.channels).includes(key)) {
-        throw new NotFound('Asset not found in this plan.');
-      }
-      if (asset.version !== version) throw new Conflict('This asset changed. Reload to continue.');
       if (action === 'asset.approved') {
         const issues = checkContent(key, asset.content);
         if (issues.length) throw new InvalidInput('Resolve the checks before approving.', {}, issues);
         if (asset.approvedVersion === version) return [];
         Object.assign(asset, { approvedVersion: version, approvedBy: req.actor.id, approvedAt: time });
       } else {
-        const next = action === 'asset.edited' ? content
-          : await templates.generate(generationBrief(plan.brief), key, version);
+        const next = action === 'asset.edited' ? content : generated;
         if (!validShape(key, next)) throw new InvalidInput('Invalid asset fields.');
         Object.assign(asset, { content: next, version: version + 1, approvedVersion: null, approvedBy: null, approvedAt: null });
       }
       return [[action, key, asset.version]];
+    }, action !== 'asset.regenerated' ? undefined : async (req, plan) => {
+      const asset = currentAsset(req, plan);
+      return generator.generate(generationBrief(plan.brief), asset.key, asset.version);
     });
   }
   router.patch('/:id/assets/:key', assetChange('asset.edited'));

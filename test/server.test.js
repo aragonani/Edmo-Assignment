@@ -11,6 +11,7 @@ import { localUri, openDatabase } from '../server/database.js';
 import { createApp } from '../server/app.js';
 import { templates } from '../src/planner/templates.js';
 import { checkContent } from '../src/planner/review.js';
+import { createGenerator } from '../server/generator.js';
 
 const config = { marketingPassword: randomUUID(), advisorPassword: randomUUID(), secure: false };
 const credentials = role => ({ email: role + '@example.edu', password: config[role + 'Password'] });
@@ -21,9 +22,9 @@ async function rejectWrites(db, collection = 'audit_events') {
   await db.command({ collMod: collection, validator: { _id: { $exists: false } } });
 }
 
-async function fixture(t, name = testDatabase(), secure = false) {
+async function fixture(t, name = testDatabase(), secure = false, generator) {
   const db = await openDatabase(localUri(name));
-  const server = createApp(db, { ...config, secure }).listen(0, '127.0.0.1');
+  const server = createApp(db, { ...config, secure, generator }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   async function close() {
@@ -372,6 +373,37 @@ test('a concurrent edit prevents approval of stale generated content', async t =
   const plan = await (await send('GET', 'plans/1', actor)).json();
   assert.equal(plan.status, 'draft');
   assert.equal(plan.title, 'Changed event');
+});
+
+test('OpenAI generation failures roll back, and generated copy must pass normal approval checks', async t => {
+  let failure = true;
+  const mockProvider = createGenerator({ TEXT_GENERATOR: 'openai', OPENAI_API_KEY: 'dummy' }, async (_url, options) => {
+    if (failure) return { ok: false };
+    const { asset } = JSON.parse(JSON.parse(options.body).messages[1].content);
+    const output = asset === 'google' ? { headline: 'Guaranteed admission', description: 'Explore MBA.' }
+      : asset === 'landing' ? { title: 'MBA', body: 'Meet the team.', cta: 'Register' }
+        : { title: 'Register', nameLabel: 'Name', emailLabel: 'Email', consentLabel: 'I agree to receive email.' };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(output) } }] }) };
+  });
+  const { send, login } = await fixture(t, undefined, false, mockProvider);
+  const actor = await login('marketing');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  assert.equal((await send('POST', 'plans/1/approve', actor, { revision: 2 })).status, 503);
+  let plan = await (await send('GET', 'plans/1', actor)).json();
+  assert.equal(plan.status, 'draft');
+  assert.deepEqual(plan.assets, []);
+  failure = false;
+  const result = await send('POST', 'plans/1/approve', actor, { revision: 2 });
+  assert.equal(result.status, 200);
+  plan = await result.json();
+  assert.equal(plan.assets.length, 3);
+  const blocked = await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 1 });
+  assert.equal(blocked.status, 422);
+  assert.match((await blocked.json()).issues.join(' '), /promises/);
+  failure = true;
+  assert.equal((await send('POST', 'plans/1/assets/google/regenerate', actor, { revision: 2, version: 1 })).status, 503);
+  assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), plan);
 });
 
 test('I4: server blocks invalid copy and consent, then accepts corrected current versions', async t => {

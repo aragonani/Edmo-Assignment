@@ -113,7 +113,7 @@ React screens  ->  Express routes  ->  Planner service  ->  MongoDB
                                       Offline templates
 ```
 
-**Generation contract.** `generate(brief, key, variant)` returns editable content for one ad, page or form. The required template provider works offline without credentials. Regeneration selects a different variant. A future LLM adapter would implement the same interface, read its key from the server environment and pass through the same checks. Never commit keys.
+**Generation contract.** `generate(brief, key, variant)` returns editable content for one ad, page or form. The default template provider works offline without credentials. The optional OpenAI provider reads its key from the server environment and requests structured output. Both providers use the same server-side approval and launch checks. Regeneration supplies a variant value. Never commit keys.
 
 ### Stored records
 
@@ -167,7 +167,7 @@ Source: assignment p. 1, items 4-6, and p. 2, server enforcement. Routes, respon
 
 ## 06 Verification plan
 
-**Minimum requirement.** At least eight meaningful tests must cover checks, approval gates and role access. The project has 20 unit tests, 29 HTTP and database integration tests, and nine browser tests. Run them together with `npm run verify`.
+**Minimum requirement.** At least eight meaningful tests must cover checks, approval gates and role access. The project has 23 unit tests, 30 HTTP and database integration tests, and nine browser tests. Run them together with `npm run verify`.
 
 ### What the original starter covered
 
