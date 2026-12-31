@@ -11,6 +11,50 @@ test('templates are the default and invalid provider configuration fails closed'
   assert.equal(createGenerator({}), templates);
   assert.throws(() => createGenerator({ TEXT_GENERATOR: 'other' }), /TEXT_GENERATOR/);
   assert.throws(() => createGenerator({ TEXT_GENERATOR: 'openai' }), /OPENAI_API_KEY/);
+  assert.throws(() => createGenerator({ TEXT_GENERATOR: 'openrouter' }), /OPENROUTER_API_KEY/);
+});
+
+test('OpenRouter selects only the free router and maps all asset shapes', async () => {
+  const requests = [];
+  const output = [
+    { headline: 'Explore MBA', description: 'Meet the team.' },
+    { title: 'MBA', body: 'Meet the team.', cta: 'Register' },
+    { title: 'Register', nameLabel: 'Full name', emailLabel: 'Email', consentLabel: 'I agree to receive email.' },
+  ];
+  const generator = createGenerator({
+    TEXT_GENERATOR: 'openrouter', OPENROUTER_API_KEY: 'router-secret', OPENAI_MODEL: 'paid-model',
+    OPENROUTER_MODEL: 'paid-model',
+  }, async (url, options) => {
+    requests.push({ url, options, body: JSON.parse(options.body) });
+    return success(output[requests.length - 1]);
+  });
+  assert.deepEqual(await generator.generate(brief, 'google'), output[0]);
+  assert.deepEqual(await generator.generate(brief, 'landing'), output[1]);
+  const form = await generator.generate(brief, 'form');
+  assert.deepEqual(form.fields.map(field => [field.id, field.type]), [
+    ['name', 'text'], ['email', 'email'], ['emailConsent', 'checkbox'],
+  ]);
+  for (const { url, options, body } of requests) {
+    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions');
+    assert.equal(options.headers.Authorization, 'Bearer router-secret');
+    assert.equal(body.model, 'openrouter/free');
+    assert.equal(body.response_format.json_schema.strict, true);
+    assert.ok(!('models' in body) && !('plugins' in body));
+  }
+});
+
+test('OpenRouter rate limits, refusals and malformed outputs fail safely', async () => {
+  for (const send of [
+    async () => ({ ok: false, status: 429 }),
+    async () => { throw new Error('router-secret'); },
+    async () => ({ ok: true, json: async () => ({ choices: [{ message: { refusal: 'No' } }] }) }),
+    async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: 'not json' } }] }) }),
+    async () => success({ headline: 'Only headline' }),
+  ]) {
+    const generator = createGenerator({ TEXT_GENERATOR: 'openrouter', OPENROUTER_API_KEY: 'router-secret' }, send);
+    await assert.rejects(generator.generate(brief, 'google'), error =>
+      error instanceof GenerationError && !error.message.includes('router-secret'));
+  }
 });
 
 test('OpenAI receives structured, bounded instructions and maps each asset type', async () => {

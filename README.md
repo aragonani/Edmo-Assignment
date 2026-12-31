@@ -39,6 +39,17 @@ Open [the local app](http://127.0.0.1:3000) and use the generated passwords in t
 
 Use `npm run build` after changing the React client. Server changes require a restart. The host process only listens on loopback during local development.
 
+### Optional OpenRouter Free generator
+
+The default `TEXT_GENERATOR=template` uses offline templates. To use the free OpenRouter router, create an API key in your OpenRouter account, add these server-side variables to your local `.env`, and restart the server.
+
+```text
+TEXT_GENERATOR=openrouter
+OPENROUTER_API_KEY=your-key
+```
+
+This option always requests `openrouter/free` without paid fallbacks or paid add-ons. The fictional brief is sent to OpenRouter and its selected model provider. Free models have shared rate limits and may be unavailable, and failed requests can count toward the quota. Each selected channel and the two shared assets require separate requests. A provider failure returns an error and leaves saved state unchanged. Set `TEXT_GENERATOR=template` or remove it to use offline templates. Do not commit keys or send real student information.
+
 ### Optional OpenAI generator
 
 The default `TEXT_GENERATOR=template` uses offline templates. To use OpenAI, add the following server-side variables to your local `.env` and restart the server.
@@ -72,9 +83,9 @@ The importer reads the source in a consistent snapshot, checks the demo identiti
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | 53 tests cover SQLite imports, forecasts, generation providers, content checks, role access, approvals, stale and concurrent launches, restart recovery and transactional rollback. |
+| `npm test` | 56 tests cover SQLite imports, forecasts, generation providers, content checks, role access, approvals, stale and concurrent launches, restart recovery and transactional rollback. |
 | `npm run test:browser` | After building, run nine Playwright tests covering desktop and mobile workflows, corrections, consent, cancellation, confirmation, receipts, history and access control. |
-| `npm run verify` | Build and run all 62 automated tests. Each browser test uses its own database and random credentials. |
+| `npm run verify` | Build and run all 65 automated tests. Each browser test uses its own database and random credentials. |
 | `npm run demo` | Run the original offline recommendation and text generation example with a fixture. No real approval or launch occurs. |
 
 Browser tests use installed Chrome on Windows. Use `BROWSER_CHANNEL=msedge` for Edge, or install Chromium with `npx playwright install chromium` on Linux or macOS. Keep the local MongoDB service running for tests. Each integration and browser test uses a new randomly named local database and removes it after testing. Tests ignore the application connection string. MongoDB validators deliberately reject writes to prove rollback. Screenshots are under ignored `test-results/`.
@@ -136,7 +147,7 @@ The public demo runs the repository Dockerfile on Render with a separate MongoDB
 ## Decisions and next steps
 
 - Registration estimates divide each selected channel’s budget by its assumed cost per registration and round down per channel. These estimates use illustrative rates. Measured conversion data would make them more useful for real planning.
-- The default generator uses editable templates. An optional OpenAI provider uses the same generation contract and approval checks. Generated text can require edits, and phrase checks can miss paraphrases or flag harmless wording. Human review remains part of approval.
+- The default generator uses editable templates. Optional OpenRouter Free and OpenAI providers use the same generation contract and approval checks. Generated text can require edits, and phrase checks can miss paraphrases or flag harmless wording. Human review remains part of approval.
 - The prototype uses two shared demo identities and simulated launches. A production version would add individual accounts and campaign ownership before connecting to external ad platforms.
 
 ## AI assistance

@@ -406,6 +406,44 @@ test('OpenAI generation failures roll back, and generated copy must pass normal 
   assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), plan);
 });
 
+test('OpenRouter free drafts use the normal approval gates and preserve state on rate limits', async t => {
+  let limited = false;
+  let calls = 0;
+  const generator = createGenerator({ TEXT_GENERATOR: 'openrouter', OPENROUTER_API_KEY: 'dummy' },
+    async (_url, options) => {
+      calls += 1;
+      if (limited) return { ok: false, status: 429 };
+      const request = JSON.parse(options.body);
+      assert.equal(request.model, 'openrouter/free');
+      const { asset } = JSON.parse(request.messages[1].content);
+      const output = asset === 'google' ? { headline: 'Guaranteed admission', description: 'Explore MBA.' }
+        : asset === 'landing' ? { title: 'MBA', body: 'Meet the team.', cta: 'Register' }
+          : { title: 'Register', nameLabel: 'Name', emailLabel: 'Email', consentLabel: 'I agree to receive email.' };
+      return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(output) } }] }) };
+    });
+  const { send, login } = await fixture(t, undefined, false, generator);
+  const actor = await login('marketing');
+  const advisor = await login('advisor');
+  await send('POST', 'plans', actor, { brief: webinar });
+  await send('PATCH', 'plans/1', actor, { revision: 1, options: [{ id: 'google', selected: true }] });
+  assert.equal((await send('POST', 'plans/1/approve', advisor, { revision: 2 })).status, 403);
+  assert.equal(calls, 0);
+  limited = true;
+  assert.equal((await send('POST', 'plans/1/approve', actor, { revision: 2 })).status, 503);
+  assert.equal((await (await send('GET', 'plans/1', actor)).json()).status, 'draft');
+  limited = false;
+  const result = await send('POST', 'plans/1/approve', actor, { revision: 2 });
+  assert.equal(result.status, 200);
+  const plan = await result.json();
+  assert.equal(plan.assets.length, 3);
+  const blocked = await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 1 });
+  assert.equal(blocked.status, 422);
+  assert.match((await blocked.json()).issues.join(' '), /promises/);
+  limited = true;
+  assert.equal((await send('POST', 'plans/1/assets/google/regenerate', actor, { revision: 2, version: 1 })).status, 503);
+  assert.deepEqual(await (await send('GET', 'plans/1', actor)).json(), plan);
+});
+
 test('I4: server blocks invalid copy and consent, then accepts corrected current versions', async t => {
   const { send, login } = await fixture(t);
   const actor = await login('marketing');

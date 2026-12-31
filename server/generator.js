@@ -6,10 +6,16 @@ export class GenerationError extends Error {}
 export function createGenerator(env = process.env, send = fetch) {
   const provider = env.TEXT_GENERATOR || 'template';
   if (provider === 'template') return templates;
-  if (provider !== 'openai') throw new Error('TEXT_GENERATOR must be template or openai.');
-  if (!env.OPENAI_API_KEY?.trim()) throw new Error('OPENAI_API_KEY is required for the openai generator.');
-  const apiKey = env.OPENAI_API_KEY.trim();
-  const model = env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+  if (!['openai', 'openrouter'].includes(provider)) {
+    throw new Error('TEXT_GENERATOR must be template, openai or openrouter.');
+  }
+  const keyName = provider === 'openrouter' ? 'OPENROUTER_API_KEY' : 'OPENAI_API_KEY';
+  if (!env[keyName]?.trim()) throw new Error(keyName + ' is required for the ' + provider + ' generator.');
+  const apiKey = env[keyName].trim();
+  // Fix the OpenRouter model to the free router so configuration cannot select a paid model.
+  const model = provider === 'openrouter' ? 'openrouter/free' : env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
+  const endpoint = provider === 'openrouter' ? 'https://openrouter.ai/api/v1/chat/completions'
+    : 'https://api.openai.com/v1/chat/completions';
 
   return {
     async generate(brief, key, variant = 0) {
@@ -23,7 +29,7 @@ export function createGenerator(env = process.env, send = fetch) {
         ? `Headline limit ${channels[key].headline} characters, description limit ${channels[key].description} characters.`
         : key === 'form' ? 'Consent label must explicitly ask for consent to receive email.' : 'Include a clear call to action.';
       try {
-        const response = await send('https://api.openai.com/v1/chat/completions', {
+        const response = await send(endpoint, {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
           signal: AbortSignal.timeout(30000),
