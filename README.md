@@ -10,7 +10,7 @@ Connected University’s fictional marketing workspace. Marketing users can crea
 
 Use the demo passwords shared privately with the submission. The free Render service may take about a minute to wake after 15 minutes without traffic. [Render free-tier limits](https://render.com/docs/free)
 
-| Sign-in choice | Fictional email | Server variable |
+| Sign-in choice | Fictional email | Server variable (Password) |
 | --- | --- | --- |
 | Marketing | `marketing@example.edu` | `IUG0GR40xKvK3dprouCg` |
 | Admissions advisor | `advisor@example.edu` | `qhRmQLQlnHsyPXjiYxxG` |
