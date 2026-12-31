@@ -436,6 +436,16 @@ test('OpenRouter free drafts use the normal approval gates and preserve state on
   assert.equal(result.status, 200);
   const plan = await result.json();
   assert.equal(plan.assets.length, 3);
+  const landing = plan.assets.find(asset => asset.key === 'landing');
+  const expectedDate = new Intl.DateTimeFormat('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
+    timeZone: plan.brief.timeZone, timeZoneName: 'short',
+  }).format(new Date(plan.brief.startsAt));
+  assert.ok(landing.content.body.includes(expectedDate));
+  const form = plan.assets.find(asset => asset.key === 'form');
+  assert.deepEqual(form.content.fields.map(field => field.label), [
+    'Full name', 'Email address', 'I agree to receive email from Connected University.',
+  ]);
   const blocked = await send('POST', 'plans/1/assets/google/approve', actor, { revision: 2, version: 1 });
   assert.equal(blocked.status, 422);
   assert.match((await blocked.json()).issues.join(' '), /promises/);

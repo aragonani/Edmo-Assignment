@@ -26,10 +26,11 @@ test('OpenRouter selects only the free router and maps all asset shapes', async 
     OPENROUTER_MODEL: 'paid-model',
   }, async (url, options) => {
     requests.push({ url, options, body: JSON.parse(options.body) });
-    return success(output[requests.length - 1]);
+    const asset = JSON.parse(JSON.parse(options.body).messages[1].content).asset;
+    return success(asset === 'form' ? output[2] : output[0]);
   });
   assert.deepEqual(await generator.generate(brief, 'google'), output[0]);
-  assert.deepEqual(await generator.generate(brief, 'landing'), output[1]);
+  assert.deepEqual(await generator.generate(brief, 'landing'), await templates.generate(brief, 'landing'));
   const form = await generator.generate(brief, 'form');
   assert.deepEqual(form.fields.map(field => [field.id, field.type]), [
     ['name', 'text'], ['email', 'email'], ['emailConsent', 'checkbox'],
@@ -111,10 +112,11 @@ test('OpenAI receives structured, bounded instructions and maps each asset type'
   ];
   const generator = createGenerator(env, async (url, options) => {
     requests.push({ url, options, body: JSON.parse(options.body) });
-    return success(outputs[requests.length - 1]);
+    const asset = JSON.parse(JSON.parse(options.body).messages[1].content).asset;
+    return success(asset === 'form' ? outputs[2] : outputs[0]);
   });
   assert.deepEqual(await generator.generate(brief, 'google', 2), outputs[0]);
-  assert.deepEqual(await generator.generate(brief, 'landing'), outputs[1]);
+  assert.deepEqual(await generator.generate(brief, 'landing'), await templates.generate(brief, 'landing'));
   const form = await generator.generate(brief, 'form');
   assert.deepEqual(form.fields.map(field => [field.id, field.type]), [
     ['name', 'text'], ['email', 'email'], ['emailConsent', 'checkbox'],
@@ -127,6 +129,26 @@ test('OpenAI receives structured, bounded instructions and maps each asset type'
   assert.match(requests[0].body.messages[0].content, /Headline limit 30/);
   assert.equal(JSON.parse(requests[0].body.messages[1].content).variant, 2);
   assert.ok(requests[0].options.signal instanceof AbortSignal);
+});
+
+test('provider cannot substitute form labels or invent a landing date', async () => {
+  const event = { ...brief, startsAt: 'Jan 14, 2027, 6:00 PM EST' };
+  const generator = createGenerator({ TEXT_GENERATOR: 'openrouter', OPENROUTER_API_KEY: 'dummy' },
+    async (_url, options) => {
+      const { asset } = JSON.parse(JSON.parse(options.body).messages[1].content);
+      return success(asset === 'landing'
+        ? { title: 'Wednesday event', body: 'Wednesday, Jan 15, 2027', cta: 'Join Wednesday' }
+        : { title: 'Register', nameLabel: 'Event title', emailLabel: 'Consent', consentLabel: 'Send spam' });
+    });
+  for (const variant of [0, 1]) {
+    const landing = await generator.generate(event, 'landing', variant);
+    assert.match(landing.body, /Jan 14, 2027, 6:00 PM EST/);
+    assert.doesNotMatch(JSON.stringify(landing), /Wednesday|Jan 15/);
+    const form = await generator.generate(event, 'form', variant);
+    assert.deepEqual(form.fields.map(field => field.label), [
+      'Full name', 'Email address', 'I agree to receive email from Connected University.',
+    ]);
+  }
 });
 
 test('provider failures, refusals and malformed output return a safe error', async () => {

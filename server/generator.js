@@ -25,14 +25,15 @@ export function createGenerator(env = process.env, send = fetch) {
   return {
     async generate(brief, key, variant = 0) {
       if (!Object.hasOwn(channels, key) && !['landing', 'form'].includes(key)) throw new GenerationError('Unknown asset.');
-      const names = key === 'landing' ? ['title', 'body', 'cta']
-        : key === 'form' ? ['title', 'nameLabel', 'emailLabel', 'consentLabel']
+      // Keep event details deterministic: language models can invent dates and weekdays.
+      if (key === 'landing') return templates.generate(brief, key, variant);
+      const names = key === 'form' ? ['title', 'nameLabel', 'emailLabel', 'consentLabel']
           : ['headline', 'description'];
       const schema = { type: 'object', properties: Object.fromEntries(names.map(name => [name, { type: 'string' }])),
         required: names, additionalProperties: false };
       const guidance = Object.hasOwn(channels, key)
         ? `Headline limit ${channels[key].headline} characters, description limit ${channels[key].description} characters.`
-        : key === 'form' ? 'Consent label must explicitly ask for consent to receive email.' : 'Include a clear call to action.';
+        : 'Consent label must explicitly ask for consent to receive email.';
       // Free models can take longer to start or finish, especially under load.
       const signal = AbortSignal.timeout(provider === 'openrouter' ? 120000 : 30000);
       let failure = 'network';
@@ -73,9 +74,9 @@ export function createGenerator(env = process.env, send = fetch) {
               result[name].length > 8000 || result[name].includes('\0'))) throw new Error('Invalid provider output.');
         if (key !== 'form') return result;
         return { title: result.title, fields: [
-          { id: 'name', type: 'text', label: result.nameLabel },
-          { id: 'email', type: 'email', label: result.emailLabel },
-          { id: 'emailConsent', type: 'checkbox', label: result.consentLabel },
+          { id: 'name', type: 'text', label: 'Full name' },
+          { id: 'email', type: 'email', label: 'Email address' },
+          { id: 'emailConsent', type: 'checkbox', label: 'I agree to receive email from Connected University.' },
         ] };
       } catch {
         if (signal.aborted) failure = 'timeout';

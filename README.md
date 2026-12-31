@@ -48,7 +48,7 @@ TEXT_GENERATOR=openrouter
 OPENROUTER_API_KEY=your-key
 ```
 
-This option always requests `openrouter/free` without paid fallbacks or paid add-ons. The fictional brief is sent to OpenRouter and its selected model provider. Free models have shared rate limits and may be unavailable, and failed requests can count toward the quota. Each selected channel and the two shared assets require separate requests. Requests can take up to two minutes. A provider failure returns an error and leaves saved state unchanged. Server logs include a safe failure category and, for HTTP errors, a status code; they do not include prompts, provider response text or keys. Set `TEXT_GENERATOR=template` or remove it to use offline templates. Do not commit keys or send real student information.
+This option always requests `openrouter/free` without paid fallbacks or paid add-ons. The fictional brief is sent to OpenRouter and its selected model provider. Free models have shared rate limits and may be unavailable, and failed requests can count toward the quota. Each selected channel and the registration form require separate requests. The landing page uses an offline template with the saved event date, and the registration form uses fixed name, email and consent labels. Requests can take up to two minutes. A provider failure returns an error and leaves saved state unchanged. Server logs include a safe failure category and, for HTTP errors, a status code; they do not include prompts, provider response text or keys. Set `TEXT_GENERATOR=template` or remove it to use offline templates. Do not commit keys or send real student information.
 
 ### Optional OpenAI generator
 
@@ -83,9 +83,9 @@ The importer reads the source in a consistent snapshot, checks the demo identiti
 
 | Command | Coverage |
 | --- | --- |
-| `npm test` | 58 tests cover SQLite imports, forecasts, generation providers, content checks, role access, approvals, stale and concurrent launches, restart recovery and transactional rollback. |
+| `npm test` | 59 tests cover SQLite imports, forecasts, generation providers, content checks, role access, approvals, stale and concurrent launches, restart recovery and transactional rollback. |
 | `npm run test:browser` | After building, run nine Playwright tests covering desktop and mobile workflows, corrections, consent, cancellation, confirmation, receipts, history and access control. |
-| `npm run verify` | Build and run all 67 automated tests. Each browser test uses its own database and random credentials. |
+| `npm run verify` | Build and run all 68 automated tests. Each browser test uses its own database and random credentials. |
 | `npm run demo` | Run the original offline recommendation and text generation example with a fixture. No real approval or launch occurs. |
 
 Browser tests use installed Chrome on Windows. Use `BROWSER_CHANNEL=msedge` for Edge, or install Chromium with `npx playwright install chromium` on Linux or macOS. Keep the local MongoDB service running for tests. Each integration and browser test uses a new randomly named local database and removes it after testing. Tests ignore the application connection string. MongoDB validators deliberately reject writes to prove rollback. Screenshots are under ignored `test-results/`.
